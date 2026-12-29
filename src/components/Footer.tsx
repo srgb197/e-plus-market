@@ -14,7 +14,7 @@ export function Footer() {
           <div className="flex items-center gap-3.5">
             <div className="h-12 w-12 overflow-hidden rounded-xl border border-line bg-white p-0.5 shadow-sm">
               <img
-                src="/logo.jpg"
+                src="/logo.jpg?v=3"
                 alt="E-Plus Market"
                 className="h-full w-full rounded-[10px] object-contain"
               />

@@ -17,8 +17,15 @@ export default function ProductDetailPage() {
   const slug = Array.isArray(params?.slug) ? params.slug[0] : params?.slug;
   const { productBySlug, categoryById, products, addToCart, locale } = useStore();
   const [quantity, setQuantity] = useState(1);
+  const [activeImageIdx, setActiveImageIdx] = useState(0);
 
   const product = slug ? productBySlug.get(slug) : undefined;
+
+  const gallery = useMemo(() => {
+    if (!product) return [];
+    const list = product.images && product.images.length > 0 ? product.images : product.imageUrl ? [product.imageUrl] : [];
+    return list.filter(Boolean);
+  }, [product]);
 
   const related = useMemo(() => {
     if (!product) return [];
@@ -55,6 +62,7 @@ export default function ProductDetailPage() {
     locale === "ar" && product.summaryAr ? product.summaryAr : product.summary;
   const displayCategory =
     category && (locale === "ar" && category.nameAr ? category.nameAr : category.name);
+  const heroImg = gallery[Math.min(activeImageIdx, Math.max(gallery.length - 1, 0))] || "";
 
   return (
     <div className="flex min-h-screen flex-col bg-background">
@@ -69,11 +77,11 @@ export default function ProductDetailPage() {
         </Link>
 
         <section className="mt-6 grid grid-cols-1 gap-8 lg:grid-cols-12">
-          <div className="lg:col-span-6">
+          <div className="space-y-3 lg:col-span-6">
             <div className="overflow-hidden rounded-2xl border border-line bg-surface p-3 soft-shadow sm:p-4">
-              {product.imageUrl ? (
+              {heroImg ? (
                 <CachedImage
-                  src={product.imageUrl}
+                  src={heroImg}
                   alt={displayName}
                   priority
                   aspectClass="aspect-square"
@@ -85,6 +93,29 @@ export default function ProductDetailPage() {
                 </div>
               )}
             </div>
+
+            {gallery.length > 1 && (
+              <div className="flex gap-2.5 overflow-x-auto pb-1">
+                {gallery.map((imgUrl, idx) => (
+                  <button
+                    key={`${imgUrl.slice(0, 24)}-${idx}`}
+                    type="button"
+                    onClick={() => setActiveImageIdx(idx)}
+                    className={`h-20 w-20 shrink-0 overflow-hidden rounded-xl border-2 bg-surface transition-all ${
+                      idx === activeImageIdx
+                        ? "border-signal-red shadow-sm"
+                        : "border-line opacity-75 hover:opacity-100"
+                    }`}
+                  >
+                    <img
+                      src={imgUrl}
+                      alt={`${displayName} ${idx + 1}`}
+                      className="h-full w-full object-cover"
+                    />
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
 
           <div className="flex flex-col gap-6 lg:col-span-6">
@@ -97,9 +128,7 @@ export default function ProductDetailPage() {
                 {displayName}
               </h1>
 
-              {product.brand && (
-                <p className="mt-2 text-sm text-ink-muted">{product.brand}</p>
-              )}
+              {product.brand && <p className="mt-2 text-sm text-ink-muted">{product.brand}</p>}
 
               <div className="mt-6 flex flex-wrap items-baseline gap-3">
                 <span className="font-mono text-3xl font-bold tabular-nums text-ink">

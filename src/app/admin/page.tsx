@@ -10,8 +10,12 @@ import {
   Download,
   ExternalLink,
   FolderTree,
+  Image as ImageIcon,
   Languages,
   LayoutDashboard,
+  Loader2,
+  Lock,
+  LogOut,
   MapPin,
   Moon,
   Package,
@@ -21,6 +25,7 @@ import {
   RefreshCw,
   Search,
   ShoppingBag,
+  Star,
   Sun,
   Trash2,
   X,
@@ -48,7 +53,8 @@ interface ProductFormState {
   packageCost: string;
   piecesPerPackage: string;
   stock: string;
-  imageUrl: string;
+  images: string[];
+  imageDraftUrl: string;
   summary: string;
   summaryAr: string;
   featured: boolean;
@@ -66,7 +72,8 @@ const EMPTY_FORM: ProductFormState = {
   packageCost: "10.00",
   piecesPerPackage: "6",
   stock: "24",
-  imageUrl: "",
+  images: [],
+  imageDraftUrl: "",
   summary: "",
   summaryAr: "",
   featured: false,
@@ -85,6 +92,18 @@ function statusStyle(status: OrderStatus): string {
     default:
       return "bg-inset text-ink-secondary border-line";
   }
+}
+
+async function translateText(text: string, from: "en" | "ar", to: "en" | "ar"): Promise<string> {
+  if (!text.trim()) return "";
+  const res = await fetch("/api/translate", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ text, from, to }),
+  });
+  if (!res.ok) return "";
+  const data = (await res.json()) as { translated?: string };
+  return data.translated || "";
 }
 
 export default function AdminPage() {
@@ -108,6 +127,14 @@ export default function AdminPage() {
     resetDatabaseEmpty,
   } = useStore();
 
+  // Server-backed session login state
+  const [authChecking, setAuthChecking] = useState(true);
+  const [authUser, setAuthUser] = useState<string | null>(null);
+  const [loginUser, setLoginUser] = useState("");
+  const [loginPass, setLoginPass] = useState("");
+  const [loginError, setLoginError] = useState("");
+  const [loginBusy, setLoginBusy] = useState(false);
+
   const [tab, setTab] = useState<AdminTab>("overview");
   const [prodSearch, setProdSearch] = useState("");
   const [prodCategory, setProdCategory] = useState("all");
@@ -117,7 +144,10 @@ export default function AdminPage() {
   const [modalOpen, setModalOpen] = useState(false);
   const [form, setForm] = useState<ProductFormState>(EMPTY_FORM);
   const [formError, setFormError] = useState("");
+  const [translatingKey, setTranslatingKey] = useState<string | null>(null);
+
   const [orderFilter, setOrderFilter] = useState<"all" | OrderStatus>("all");
+  const [proofPreviewUrl, setProofPreviewUrl] = useState<string | null>(null);
 
   const [newCatName, setNewCatName] = useState("");
   const [newCatNameAr, setNewCatNameAr] = useState("");
@@ -135,6 +165,25 @@ export default function AdminPage() {
   const [statusNotice, setStatusNotice] = useState("");
   const [confirmReset, setConfirmReset] = useState(false);
 
+  useEffect(() => {
+    let active = true;
+    fetch("/api/admin-auth")
+      .then((r) => r.json())
+      .then((d: { authenticated?: boolean; username?: string }) => {
+        if (!active) return;
+        setAuthUser(d.authenticated ? d.username || "admin" : null);
+        setAuthChecking(false);
+      })
+      .catch(() => {
+        if (!active) return;
+        setAuthUser(null);
+        setAuthChecking(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
   const refreshCacheStats = async () => {
     setCacheStats(await imageCache.getStats());
   };
@@ -150,15 +199,48 @@ export default function AdminPage() {
     setTimeout(() => setStatusNotice((cur) => (cur === msg ? "" : cur)), 3500);
   };
 
+  const handleLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setLoginError("");
+    setLoginBusy(true);
+    try {
+      const res = await fetch("/api/admin-auth", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ username: loginUser, password: loginPass }),
+      });
+      const data = (await res.json()) as {
+        authenticated?: boolean;
+        username?: string;
+        error?: string;
+      };
+      if (!res.ok || !data.authenticated) {
+        setLoginError(data.error || "Invalid username or password");
+      } else {
+        setAuthUser(data.username || loginUser);
+        setLoginPass("");
+      }
+    } catch {
+      setLoginError("Could not reach server. Try again.");
+    } finally {
+      setLoginBusy(false);
+    }
+  };
+
+  const handleLogout = async () => {
+    await fetch("/api/admin-auth", { method: "DELETE" });
+    setAuthUser(null);
+    setLoginUser("");
+    setLoginPass("");
+  };
+
   const metrics = useMemo(() => {
     const activeSkus = products.filter((p) => p.isActive).length;
-    const lowStock = products.filter((p) => p.stock > 0 && p.stock <= 5).length;
     const outOfStock = products.filter((p) => p.stock === 0).length;
     const openOrders = orders.filter((o) => o.status === "Pending" || o.status === "Packed").length;
     const orderRevenue = orders
       .filter((o) => o.status !== "Cancelled")
       .reduce((s, o) => s + o.total, 0);
-    const inventoryValue = products.reduce((s, p) => s + p.price * p.stock, 0);
     const potentialProfit = products.reduce((s, p) => {
       const m = calcProfitMetrics({
         sellingPrice: p.price,
@@ -169,7 +251,7 @@ export default function AdminPage() {
       });
       return s + (p.unitCost || p.packageCost ? m.profitPerUnit * p.stock : 0);
     }, 0);
-    return { activeSkus, lowStock, outOfStock, openOrders, orderRevenue, inventoryValue, potentialProfit };
+    return { activeSkus, outOfStock, openOrders, orderRevenue, potentialProfit };
   }, [products, orders]);
 
   const categoryBreakdown = useMemo(() => {
@@ -239,6 +321,8 @@ export default function AdminPage() {
 
   const openEditModal = (p: Product) => {
     setFormError("");
+    const existingImages =
+      p.images && p.images.length > 0 ? p.images : p.imageUrl ? [p.imageUrl] : [];
     setForm({
       id: p.id,
       name: p.name,
@@ -252,7 +336,8 @@ export default function AdminPage() {
       packageCost: p.packageCost !== undefined ? String(p.packageCost) : "",
       piecesPerPackage: p.piecesPerPackage ? String(p.piecesPerPackage) : "1",
       stock: String(p.stock),
-      imageUrl: p.imageUrl,
+      images: existingImages,
+      imageDraftUrl: "",
       summary: p.summary,
       summaryAr: p.summaryAr || "",
       featured: p.featured,
@@ -266,6 +351,65 @@ export default function AdminPage() {
       if (typeof reader.result === "string") onDone(reader.result);
     };
     reader.readAsDataURL(file);
+  };
+
+  const handleProductImagesUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files || []);
+    if (files.length === 0) return;
+    files.forEach((file) => {
+      readFileAsDataUrl(file, (url) => {
+        setForm((prev) => ({ ...prev, images: [...prev.images, url] }));
+      });
+    });
+    e.target.value = "";
+  };
+
+  const addDraftImageUrl = () => {
+    const trimmed = form.imageDraftUrl.trim();
+    if (!trimmed) return;
+    setForm((prev) => ({
+      ...prev,
+      images: [...prev.images, trimmed],
+      imageDraftUrl: "",
+    }));
+  };
+
+  const makeHeroImage = (idx: number) => {
+    setForm((prev) => {
+      if (idx <= 0 || idx >= prev.images.length) return prev;
+      const chosen = prev.images[idx];
+      const rest = prev.images.filter((_, i) => i !== idx);
+      return { ...prev, images: [chosen, ...rest] };
+    });
+  };
+
+  const removeProductImage = (idx: number) => {
+    setForm((prev) => ({
+      ...prev,
+      images: prev.images.filter((_, i) => i !== idx),
+    }));
+  };
+
+  const runTranslate = async (
+    key: string,
+    text: string,
+    from: "en" | "ar",
+    to: "en" | "ar",
+    apply: (result: string) => void
+  ) => {
+    if (!text.trim()) {
+      flashNotice("Enter text first to translate");
+      return;
+    }
+    setTranslatingKey(key);
+    const out = await translateText(text, from, to);
+    setTranslatingKey(null);
+    if (out) {
+      apply(out);
+      flashNotice(`Translated ${from.toUpperCase()} → ${to.toUpperCase()}`);
+    } else {
+      flashNotice("Translation unavailable right now");
+    }
   };
 
   const handleSaveProduct = (e: React.FormEvent) => {
@@ -286,6 +430,7 @@ export default function AdminPage() {
     const packageCost = form.packageCost ? Math.max(0, Number(form.packageCost)) : undefined;
     const piecesPerPackage = Math.max(1, Math.round(Number(form.piecesPerPackage) || 1));
 
+    const images = form.images.filter(Boolean);
     const payload = {
       name,
       nameAr: form.nameAr.trim() || undefined,
@@ -298,7 +443,8 @@ export default function AdminPage() {
       packageCost: form.costMode === "package" ? packageCost : liveProfit.effectivePackageCost,
       piecesPerPackage,
       stock,
-      imageUrl: form.imageUrl.trim(),
+      images,
+      imageUrl: images[0] || "",
       summary: form.summary.trim(),
       summaryAr: form.summaryAr.trim() || undefined,
       featured: form.featured,
@@ -366,6 +512,89 @@ export default function AdminPage() {
     flashNotice("Database reset to empty");
   };
 
+  // Loading auth gate
+  if (authChecking) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-background">
+        <Loader2 size={24} className="animate-spin text-navy" />
+      </div>
+    );
+  }
+
+  // Login screen when unauthenticated
+  if (!authUser) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-background px-4 py-12">
+        <form
+          onSubmit={handleLogin}
+          className="animate-fade-up w-full max-w-md rounded-3xl border border-line bg-surface p-8 soft-shadow"
+        >
+          <div className="flex items-center gap-3.5">
+            <div className="h-12 w-12 overflow-hidden rounded-xl border border-line bg-white p-0.5 shadow-sm">
+              <img
+                src="/logo.jpg?v=3"
+                alt="E-Plus Market"
+                className="h-full w-full rounded-[10px] object-contain"
+              />
+            </div>
+            <div>
+              <h1 className="text-lg font-bold text-ink">Admin Sign In</h1>
+              <p className="text-xs text-ink-muted">E-Plus Market Operations</p>
+            </div>
+          </div>
+
+          <div className="mt-6 space-y-4">
+            <div>
+              <label htmlFor="admin-user" className="mb-1.5 block text-xs font-semibold text-ink-secondary">
+                Username
+              </label>
+              <input
+                id="admin-user"
+                name="username"
+                type="text"
+                autoComplete="username"
+                required
+                value={loginUser}
+                onChange={(e) => setLoginUser(e.target.value)}
+                className="h-11 w-full rounded-xl border border-line bg-background px-3.5 text-sm text-ink focus:border-navy focus:bg-surface focus:outline-none"
+              />
+            </div>
+            <div>
+              <label htmlFor="admin-pass" className="mb-1.5 block text-xs font-semibold text-ink-secondary">
+                Password
+              </label>
+              <input
+                id="admin-pass"
+                name="password"
+                type="password"
+                autoComplete="current-password"
+                required
+                value={loginPass}
+                onChange={(e) => setLoginPass(e.target.value)}
+                className="h-11 w-full rounded-xl border border-line bg-background px-3.5 text-sm text-ink focus:border-navy focus:bg-surface focus:outline-none"
+              />
+            </div>
+
+            {loginError && (
+              <div className="rounded-xl border border-signal-red/40 bg-signal-red/10 px-3.5 py-2.5 text-xs font-semibold text-signal-red">
+                {loginError}
+              </div>
+            )}
+
+            <button
+              type="submit"
+              disabled={loginBusy}
+              className="flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#071A4A] text-sm font-semibold text-white transition-colors hover:bg-[#0E2C73] disabled:opacity-60 dark:bg-navy"
+            >
+              {loginBusy ? <Loader2 size={16} className="animate-spin" /> : <Lock size={15} />}
+              <span>Sign in</span>
+            </button>
+          </div>
+        </form>
+      </div>
+    );
+  }
+
   const totalRequests = cacheStats.hits + cacheStats.misses;
   const hitRate = totalRequests > 0 ? Math.round((cacheStats.hits / totalRequests) * 100) : 0;
 
@@ -383,7 +612,7 @@ export default function AdminPage() {
       <aside className="hidden w-64 shrink-0 flex-col border-e border-line bg-surface lg:flex">
         <div className="flex h-[72px] items-center gap-3 border-b border-line px-5">
           <img
-            src="/logo.jpg"
+            src="/logo.jpg?v=3"
             alt="E-Plus Market"
             className="h-10 w-10 rounded-xl border border-line bg-white object-contain p-0.5"
           />
@@ -393,7 +622,7 @@ export default function AdminPage() {
               <span className="text-signal-red">Plus</span>
               <span className="ms-1 text-ink">Admin</span>
             </div>
-            <div className="text-[11px] text-ink-muted">JOD · Private console</div>
+            <div className="text-[11px] text-ink-muted">Signed in as {authUser}</div>
           </div>
         </div>
 
@@ -443,11 +672,19 @@ export default function AdminPage() {
           </div>
           <Link
             href="/"
-            className="flex h-9 w-full items-center justify-center gap-2 rounded-xl border border-line bg-surface text-xs font-semibold text-ink transition-colors hover:border-navy hover:text-navy"
+            className="flex h-9 w-full items-center justify-center gap-2 rounded-xl border border-line bg-surface text-xs font-semibold text-ink hover:border-navy hover:text-navy"
           >
             <ArrowLeft size={14} strokeWidth={1.75} className="rtl:rotate-180" />
             {locale === "ar" ? "العودة للمتجر" : "View storefront"}
           </Link>
+          <button
+            type="button"
+            onClick={handleLogout}
+            className="flex h-9 w-full items-center justify-center gap-2 rounded-xl border border-signal-red/40 bg-surface text-xs font-semibold text-signal-red hover:bg-signal-red hover:text-white"
+          >
+            <LogOut size={14} strokeWidth={1.75} />
+            Sign out
+          </button>
         </div>
       </aside>
 
@@ -455,13 +692,6 @@ export default function AdminPage() {
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="flex h-[72px] items-center justify-between gap-3 border-b border-line bg-surface px-4 sm:px-6 lg:px-8">
           <div className="flex items-center gap-3">
-            <Link
-              href="/"
-              className="flex h-9 w-9 items-center justify-center rounded-xl border border-line text-ink-secondary lg:hidden"
-              aria-label="View storefront"
-            >
-              <ArrowLeft size={16} strokeWidth={1.75} className="rtl:rotate-180" />
-            </Link>
             <h1 className="text-lg font-bold text-ink sm:text-xl">
               {navItems.find((n) => n.id === tab)?.label}
             </h1>
@@ -475,11 +705,11 @@ export default function AdminPage() {
             )}
             <button
               type="button"
-              onClick={toggleTheme}
-              aria-label="Toggle theme"
-              className="flex h-9 w-9 items-center justify-center rounded-xl border border-line bg-background text-ink lg:hidden"
+              onClick={handleLogout}
+              className="flex h-9 w-9 items-center justify-center rounded-xl border border-line bg-background text-signal-red lg:hidden"
+              aria-label="Sign out"
             >
-              {theme === "dark" ? <Sun size={15} /> : <Moon size={15} />}
+              <LogOut size={15} />
             </button>
             <button
               type="button"
@@ -527,24 +757,18 @@ export default function AdminPage() {
                   <div className="mt-2 font-mono text-2xl font-bold tabular-nums text-emerald-700 dark:text-emerald-400">
                     {formatMoney(metrics.potentialProfit, locale)}
                   </div>
-                  <div className="mt-1 text-xs text-ink-secondary">Based on unit/package costs</div>
                 </div>
                 <div className="rounded-2xl border border-line bg-surface p-5 soft-shadow">
                   <div className="text-xs font-medium text-ink-muted">Products</div>
                   <div className="mt-2 font-mono text-2xl font-bold tabular-nums text-ink">
                     {metrics.activeSkus}
                   </div>
-                  <div className="mt-1 text-xs text-ink-secondary">
-                    {categories.length} categories
-                  </div>
+                  <div className="mt-1 text-xs text-ink-secondary">{categories.length} categories</div>
                 </div>
                 <div className="rounded-2xl border border-line bg-surface p-5 soft-shadow">
                   <div className="text-xs font-medium text-ink-muted">Open orders</div>
                   <div className="mt-2 font-mono text-2xl font-bold tabular-nums text-signal-red">
                     {metrics.openOrders}
-                  </div>
-                  <div className="mt-1 text-xs text-ink-secondary">
-                    {metrics.outOfStock} out of stock
                   </div>
                 </div>
               </div>
@@ -553,8 +777,8 @@ export default function AdminPage() {
                 <div className="rounded-2xl border border-dashed border-line-strong bg-surface p-12 text-center">
                   <h2 className="text-lg font-bold text-ink">Your database is clean and empty</h2>
                   <p className="mx-auto mt-2 max-w-md text-sm text-ink-muted">
-                    Start by adding your categories with images, then add your products with cost &
-                    profit tracking.
+                    Add your categories with images first, then create products with multiple images
+                    and auto-translation.
                   </p>
                   <button
                     type="button"
@@ -672,9 +896,22 @@ export default function AdminPage() {
                 <h2 className="text-base font-bold text-ink">Add category</h2>
                 <div className="mt-4 space-y-4">
                   <div>
-                    <label className="mb-1 block text-xs font-semibold text-ink-secondary">
-                      Name (English) *
-                    </label>
+                    <div className="mb-1 flex items-center justify-between">
+                      <label className="text-xs font-semibold text-ink-secondary">
+                        Name (English) *
+                      </label>
+                      <button
+                        type="button"
+                        disabled={translatingKey === "cat-en-ar"}
+                        onClick={() =>
+                          runTranslate("cat-en-ar", newCatName, "en", "ar", setNewCatNameAr)
+                        }
+                        className="inline-flex items-center gap-1 rounded-lg border border-line bg-background px-2 py-0.5 text-[11px] font-semibold text-navy hover:border-navy"
+                      >
+                        <Languages size={11} />
+                        {translatingKey === "cat-en-ar" ? "Translating..." : "Translate → AR"}
+                      </button>
+                    </div>
                     <input
                       required
                       value={newCatName}
@@ -684,9 +921,22 @@ export default function AdminPage() {
                     />
                   </div>
                   <div>
-                    <label className="mb-1 block text-xs font-semibold text-ink-secondary">
-                      Name (Arabic - optional)
-                    </label>
+                    <div className="mb-1 flex items-center justify-between">
+                      <label className="text-xs font-semibold text-ink-secondary">
+                        Name (Arabic)
+                      </label>
+                      <button
+                        type="button"
+                        disabled={translatingKey === "cat-ar-en"}
+                        onClick={() =>
+                          runTranslate("cat-ar-en", newCatNameAr, "ar", "en", setNewCatName)
+                        }
+                        className="inline-flex items-center gap-1 rounded-lg border border-line bg-background px-2 py-0.5 text-[11px] font-semibold text-navy hover:border-navy"
+                      >
+                        <Languages size={11} />
+                        {translatingKey === "cat-ar-en" ? "Translating..." : "Translate → EN"}
+                      </button>
+                    </div>
                     <input
                       dir="rtl"
                       value={newCatNameAr}
@@ -829,11 +1079,12 @@ export default function AdminPage() {
                             piecesPerPackage: p.piecesPerPackage,
                           });
                           const hasCost = p.unitCost !== undefined || p.packageCost !== undefined;
+                          const imgCount = (p.images?.length ?? (p.imageUrl ? 1 : 0));
                           return (
                             <tr key={p.id} className="hover:bg-background/60">
                               <td className="px-4 py-3">
                                 <div className="flex items-center gap-3">
-                                  <div className="h-11 w-11 shrink-0 overflow-hidden rounded-xl border border-line bg-inset">
+                                  <div className="relative h-11 w-11 shrink-0 overflow-hidden rounded-xl border border-line bg-inset">
                                     {p.imageUrl && (
                                       <img
                                         src={p.imageUrl}
@@ -844,7 +1095,9 @@ export default function AdminPage() {
                                   </div>
                                   <div className="min-w-0">
                                     <div className="truncate font-semibold text-ink">{p.name}</div>
-                                    <div className="text-xs text-ink-muted">{p.brand || "—"}</div>
+                                    <div className="text-xs text-ink-muted">
+                                      {p.brand || "—"} · {imgCount} img{imgCount === 1 ? "" : "s"}
+                                    </div>
                                   </div>
                                 </div>
                               </td>
@@ -987,13 +1240,13 @@ export default function AdminPage() {
                   <div className="p-14 text-center text-sm text-ink-muted">No orders yet.</div>
                 ) : (
                   <div className="overflow-x-auto">
-                    <table className="w-full min-w-[860px] text-left text-sm">
+                    <table className="w-full min-w-[920px] text-left text-sm">
                       <thead className="border-b border-line bg-background text-xs text-ink-muted">
                         <tr>
                           <th className="px-5 py-3 font-semibold">Order</th>
                           <th className="px-5 py-3 font-semibold">Customer & Phone</th>
-                          <th className="px-5 py-3 font-semibold">Location Pin</th>
-                          <th className="px-5 py-3 font-semibold">Payment</th>
+                          <th className="px-5 py-3 font-semibold">Location & Province</th>
+                          <th className="px-5 py-3 font-semibold">Payment & Proof</th>
                           <th className="px-5 py-3 text-right font-semibold">Total</th>
                           <th className="px-5 py-3 text-right font-semibold">Status</th>
                         </tr>
@@ -1033,18 +1286,27 @@ export default function AdminPage() {
                               ) : (
                                 <span className="text-xs text-ink-muted">No pin</span>
                               )}
-                              {(o.shippingCity || o.shippingAddress) && (
-                                <div className="mt-1 text-xs text-ink-muted">
-                                  {[o.shippingCity, o.shippingAddress].filter(Boolean).join(" · ")}
-                                </div>
-                              )}
+                              <div className="mt-1 text-xs text-ink-secondary">
+                                {o.provinceName || "—"} · Delivery{" "}
+                                {formatMoney(o.shipping, locale)}
+                              </div>
                             </td>
                             <td className="px-5 py-4 text-xs text-ink-secondary">
                               <div className="font-semibold text-ink">{o.paymentMethod}</div>
-                              {o.cliqAlias && (
-                                <div className="mt-0.5 font-mono text-[11px] text-ink-muted">
-                                  CliQ: {o.cliqAlias}
+                              {o.cliqSenderName && (
+                                <div className="mt-0.5 text-xs text-ink-secondary">
+                                  Sender: <strong className="text-ink">{o.cliqSenderName}</strong>
                                 </div>
+                              )}
+                              {o.cliqProofImage && (
+                                <button
+                                  type="button"
+                                  onClick={() => setProofPreviewUrl(o.cliqProofImage!)}
+                                  className="mt-1.5 inline-flex items-center gap-1 rounded-lg border border-navy/30 bg-background px-2.5 py-1 text-[11px] font-semibold text-navy hover:border-navy"
+                                >
+                                  <ImageIcon size={12} />
+                                  View payment proof
+                                </button>
                               )}
                             </td>
                             <td className="px-5 py-4 text-right font-mono text-xs font-bold tabular-nums text-ink">
@@ -1146,7 +1408,7 @@ export default function AdminPage() {
                   <h2 className="text-base font-bold text-ink">Image cache</h2>
                   <p className="mt-1.5 text-sm text-ink-muted">
                     Persistent Service Worker cache ({cacheStats.serviceWorkerState}) with immutable
-                    CDN headers for fast loading.
+                    CDN headers.
                   </p>
                   <button
                     type="button"
@@ -1167,7 +1429,35 @@ export default function AdminPage() {
         </main>
       </div>
 
-      {/* Product Create / Edit Modal with Admin-Only Profit Calculator */}
+      {/* CliQ Proof Fullscreen Preview Modal */}
+      {proofPreviewUrl && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="fixed inset-0 bg-black/70" onClick={() => setProofPreviewUrl(null)} />
+          <div className="relative z-10 max-h-[90vh] w-full max-w-2xl overflow-hidden rounded-2xl border border-line bg-surface p-4 shadow-2xl">
+            <div className="mb-3 flex items-center justify-between">
+              <span className="text-sm font-bold text-ink">CliQ payment proof</span>
+              <button
+                type="button"
+                onClick={() => setProofPreviewUrl(null)}
+                className="flex h-8 w-8 items-center justify-center rounded-lg border border-line text-ink-secondary"
+              >
+                <X size={15} />
+              </button>
+            </div>
+            <img
+              src={proofPreviewUrl}
+              alt="CliQ payment receipt"
+              className="max-h-[75vh] w-full rounded-xl object-contain"
+            />
+          </div>
+        </div>
+      )}
+
+      {/* Product Create / Edit Modal with Multi-Image, Auto-Translate & Profit Calc */}
       {modalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4" role="dialog" aria-modal="true">
           <div className="fixed inset-0 bg-black/55 backdrop-blur-[2px]" onClick={() => setModalOpen(false)} />
@@ -1190,9 +1480,24 @@ export default function AdminPage() {
 
             <div className="grid grid-cols-1 gap-4 p-6 sm:grid-cols-2">
               <div className="sm:col-span-2">
-                <label className="mb-1 block text-xs font-semibold text-ink-secondary">
-                  Product name (English) *
-                </label>
+                <div className="mb-1 flex items-center justify-between">
+                  <label className="text-xs font-semibold text-ink-secondary">
+                    Product name (English) *
+                  </label>
+                  <button
+                    type="button"
+                    disabled={translatingKey === "prod-name-en-ar"}
+                    onClick={() =>
+                      runTranslate("prod-name-en-ar", form.name, "en", "ar", (res) =>
+                        setForm((f) => ({ ...f, nameAr: res }))
+                      )
+                    }
+                    className="inline-flex items-center gap-1 rounded-lg border border-line bg-background px-2 py-0.5 text-[11px] font-semibold text-navy hover:border-navy"
+                  >
+                    <Languages size={11} />
+                    {translatingKey === "prod-name-en-ar" ? "Translating..." : "Translate → AR"}
+                  </button>
+                </div>
                 <input
                   required
                   value={form.name}
@@ -1202,9 +1507,24 @@ export default function AdminPage() {
               </div>
 
               <div>
-                <label className="mb-1 block text-xs font-semibold text-ink-secondary">
-                  Product name (Arabic)
-                </label>
+                <div className="mb-1 flex items-center justify-between">
+                  <label className="text-xs font-semibold text-ink-secondary">
+                    Product name (Arabic)
+                  </label>
+                  <button
+                    type="button"
+                    disabled={translatingKey === "prod-name-ar-en"}
+                    onClick={() =>
+                      runTranslate("prod-name-ar-en", form.nameAr, "ar", "en", (res) =>
+                        setForm((f) => ({ ...f, name: res }))
+                      )
+                    }
+                    className="inline-flex items-center gap-1 rounded-lg border border-line bg-background px-2 py-0.5 text-[11px] font-semibold text-navy hover:border-navy"
+                  >
+                    <Languages size={11} />
+                    {translatingKey === "prod-name-ar-en" ? "..." : "→ EN"}
+                  </button>
+                </div>
                 <input
                   dir="rtl"
                   value={form.nameAr}
@@ -1281,6 +1601,90 @@ export default function AdminPage() {
                   onChange={(e) => setForm((f) => ({ ...f, compareAtPrice: e.target.value }))}
                   className="h-10 w-full rounded-xl border border-line bg-background px-3.5 font-mono text-sm text-ink focus:border-navy focus:outline-none"
                 />
+              </div>
+
+              {/* Multiple Images (First = Hero) */}
+              <div className="rounded-2xl border border-line bg-background p-4 sm:col-span-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-xs font-bold text-ink">
+                      Product images (first image is the Hero image)
+                    </h3>
+                    <p className="text-[11px] text-ink-muted">
+                      Upload multiple photos or paste URLs. Click the star to make any image the hero.
+                    </p>
+                  </div>
+                  <label className="flex h-9 cursor-pointer items-center gap-1.5 rounded-xl bg-[#071A4A] px-3.5 text-xs font-semibold text-white hover:bg-[#0E2C73] dark:bg-navy">
+                    <Plus size={13} />
+                    Upload images
+                    <input
+                      type="file"
+                      accept="image/*"
+                      multiple
+                      onChange={handleProductImagesUpload}
+                      className="hidden"
+                    />
+                  </label>
+                </div>
+
+                <div className="mt-3 flex gap-2">
+                  <input
+                    value={form.imageDraftUrl}
+                    onChange={(e) => setForm((f) => ({ ...f, imageDraftUrl: e.target.value }))}
+                    placeholder="Or paste image URL and click Add"
+                    className="h-9 flex-1 rounded-xl border border-line bg-surface px-3 text-xs text-ink focus:border-navy focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={addDraftImageUrl}
+                    className="h-9 rounded-xl border border-line bg-surface px-3.5 text-xs font-semibold text-ink hover:border-navy"
+                  >
+                    Add URL
+                  </button>
+                </div>
+
+                {form.images.length > 0 && (
+                  <div className="mt-3 grid grid-cols-3 gap-2.5 sm:grid-cols-4">
+                    {form.images.map((url, idx) => (
+                      <div
+                        key={`${url.slice(0, 18)}-${idx}`}
+                        className={`relative overflow-hidden rounded-xl border-2 bg-surface ${
+                          idx === 0 ? "border-signal-red" : "border-line"
+                        }`}
+                      >
+                        <img
+                          src={url}
+                          alt={`Product ${idx + 1}`}
+                          className="aspect-square w-full object-cover"
+                        />
+                        {idx === 0 && (
+                          <span className="absolute start-1.5 top-1.5 rounded-md bg-signal-red px-1.5 py-0.5 text-[10px] font-bold text-white">
+                            Hero
+                          </span>
+                        )}
+                        <div className="flex items-center justify-between gap-1 border-t border-line bg-surface p-1">
+                          <button
+                            type="button"
+                            onClick={() => makeHeroImage(idx)}
+                            disabled={idx === 0}
+                            title="Set as hero image"
+                            className="flex h-6 flex-1 items-center justify-center rounded-md text-[10px] font-semibold text-navy hover:bg-background disabled:opacity-40"
+                          >
+                            <Star size={11} className={idx === 0 ? "fill-signal-red text-signal-red" : ""} />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => removeProductImage(idx)}
+                            title="Remove image"
+                            className="flex h-6 flex-1 items-center justify-center rounded-md text-signal-red hover:bg-background"
+                          >
+                            <Trash2 size={11} />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
 
               {/* Admin-Only Profit & Package Cost Calculator */}
@@ -1415,40 +1819,57 @@ export default function AdminPage() {
               </div>
 
               <div className="sm:col-span-2">
-                <label className="mb-1 block text-xs font-semibold text-ink-secondary">
-                  Product image (upload or URL)
-                </label>
-                <div className="flex gap-2">
-                  <input
-                    value={form.imageUrl}
-                    onChange={(e) => setForm((f) => ({ ...f, imageUrl: e.target.value }))}
-                    placeholder="https://..."
-                    className="h-10 flex-1 rounded-xl border border-line bg-background px-3.5 text-xs text-ink focus:border-navy focus:outline-none"
-                  />
-                  <label className="flex h-10 cursor-pointer items-center rounded-xl border border-line bg-surface px-4 text-xs font-semibold text-ink hover:border-navy">
-                    Upload
-                    <input
-                      type="file"
-                      accept="image/*"
-                      onChange={(e) => {
-                        const f = e.target.files?.[0];
-                        if (f) readFileAsDataUrl(f, (url) => setForm((prev) => ({ ...prev, imageUrl: url })));
-                      }}
-                      className="hidden"
-                    />
+                <div className="mb-1 flex items-center justify-between">
+                  <label className="text-xs font-semibold text-ink-secondary">
+                    Description (English)
                   </label>
+                  <button
+                    type="button"
+                    disabled={translatingKey === "prod-desc-en-ar"}
+                    onClick={() =>
+                      runTranslate("prod-desc-en-ar", form.summary, "en", "ar", (res) =>
+                        setForm((f) => ({ ...f, summaryAr: res }))
+                      )
+                    }
+                    className="inline-flex items-center gap-1 rounded-lg border border-line bg-background px-2 py-0.5 text-[11px] font-semibold text-navy hover:border-navy"
+                  >
+                    <Languages size={11} />
+                    {translatingKey === "prod-desc-en-ar" ? "Translating..." : "Translate → AR"}
+                  </button>
                 </div>
-              </div>
-
-              <div className="sm:col-span-2">
-                <label className="mb-1 block text-xs font-semibold text-ink-secondary">
-                  Description (optional)
-                </label>
                 <textarea
                   rows={2}
                   value={form.summary}
                   onChange={(e) => setForm((f) => ({ ...f, summary: e.target.value }))}
                   className="w-full rounded-xl border border-line bg-background p-3 text-sm text-ink focus:border-navy focus:outline-none"
+                />
+              </div>
+
+              <div className="sm:col-span-2">
+                <div className="mb-1 flex items-center justify-between">
+                  <label className="text-xs font-semibold text-ink-secondary">
+                    Description (Arabic)
+                  </label>
+                  <button
+                    type="button"
+                    disabled={translatingKey === "prod-desc-ar-en"}
+                    onClick={() =>
+                      runTranslate("prod-desc-ar-en", form.summaryAr, "ar", "en", (res) =>
+                        setForm((f) => ({ ...f, summary: res }))
+                      )
+                    }
+                    className="inline-flex items-center gap-1 rounded-lg border border-line bg-background px-2 py-0.5 text-[11px] font-semibold text-navy hover:border-navy"
+                  >
+                    <Languages size={11} />
+                    {translatingKey === "prod-desc-ar-en" ? "Translating..." : "Translate → EN"}
+                  </button>
+                </div>
+                <textarea
+                  dir="rtl"
+                  rows={2}
+                  value={form.summaryAr}
+                  onChange={(e) => setForm((f) => ({ ...f, summaryAr: e.target.value }))}
+                  className="w-full rounded-xl border border-line bg-background p-3 text-sm font-bold text-ink focus:border-navy focus:outline-none"
                 />
               </div>
 

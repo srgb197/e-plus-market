@@ -41,7 +41,7 @@ export function Header({ searchQuery = "", onSearchChange, showSearch = false }:
         >
           <div className="h-11 w-11 overflow-hidden rounded-xl border border-line bg-white p-0.5 shadow-sm">
             <img
-              src="/logo.jpg"
+              src="/logo.jpg?v=3"
               alt="E-Plus Market"
               className="h-full w-full rounded-[10px] object-contain"
               width={44}

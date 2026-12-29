@@ -1,4 +1,4 @@
-const CACHE_NAME = "eplus-pwa-v2";
+const CACHE_NAME = "eplus-pwa-v3";
 const MAX_ENTRIES = 450;
 
 self.addEventListener("install", () => {
@@ -37,9 +37,6 @@ self.addEventListener("fetch", (event) => {
 
   const isCacheableAsset =
     url.pathname.startsWith("/api/product-image/") ||
-    url.pathname === "/logo.jpg" ||
-    url.pathname === "/icon-192.jpg" ||
-    url.pathname === "/icon-512.jpg" ||
     url.pathname.startsWith("/images/");
 
   if (!isCacheableAsset) return;

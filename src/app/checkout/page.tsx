@@ -1,12 +1,28 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { ArrowLeft, CheckCircle2, ExternalLink, Loader2, LocateFixed, MapPin, ShieldCheck } from "lucide-react";
+import {
+  ArrowLeft,
+  CheckCircle2,
+  Clock,
+  ExternalLink,
+  Loader2,
+  LocateFixed,
+  MapPin,
+  ShieldCheck,
+  Upload,
+} from "lucide-react";
 import { Header } from "@/components/Header";
 import { Footer } from "@/components/Footer";
 import { useStore } from "@/lib/store";
 import { buildGoogleMapsUrl, formatMoney, isValidMapsUrl } from "@/lib/format";
+import {
+  detectProvinceFromCoords,
+  getShippingFeeByProvince,
+  JORDAN_PROVINCES,
+  parseCoordsFromMapsUrl,
+} from "@/lib/jordan";
 import { t } from "@/lib/i18n";
 import type { Order, PaymentMethod } from "@/lib/types";
 
@@ -15,6 +31,8 @@ export default function CheckoutPage() {
   const [customerName, setCustomerName] = useState("");
   const [customerPhone, setCustomerPhone] = useState("");
   const [customerEmail, setCustomerEmail] = useState("");
+  const [provinceId, setProvinceId] = useState<string>("amman");
+  const [provinceAutoDetected, setProvinceAutoDetected] = useState(false);
   const [shippingCity, setShippingCity] = useState("");
   const [shippingAddress, setShippingAddress] = useState("");
   const [locationLat, setLocationLat] = useState<number | undefined>(undefined);
@@ -23,13 +41,53 @@ export default function CheckoutPage() {
   const [locating, setLocating] = useState(false);
   const [geoError, setGeoError] = useState("");
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("Cash on Delivery");
-  const [cliqAlias, setCliqAlias] = useState("");
+  const [cliqSenderName, setCliqSenderName] = useState("");
+  const [cliqProofImage, setCliqProofImage] = useState("");
   const [placedOrder, setPlacedOrder] = useState<Order | null>(null);
   const [error, setError] = useState("");
 
-  const shipping = cartSubtotal >= 50 || cartSubtotal === 0 ? 0 : 2.5;
+  const geoTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const geoCanceledRef = useRef(false);
+
+  useEffect(() => {
+    return () => {
+      if (geoTimeoutRef.current) clearTimeout(geoTimeoutRef.current);
+    };
+  }, []);
+
+  const selectedProvince =
+    JORDAN_PROVINCES.find((p) => p.id === provinceId) ?? JORDAN_PROVINCES[0];
+  const shipping = cartSubtotal === 0 ? 0 : getShippingFeeByProvince(provinceId);
   const total = cartSubtotal + shipping;
   const hasValidPin = isValidMapsUrl(mapsUrl);
+
+  const applyCoords = (lat: number, lng: number, setUrl: boolean) => {
+    setLocationLat(lat);
+    setLocationLng(lng);
+    if (setUrl) {
+      setMapsUrl(buildGoogleMapsUrl(lat, lng));
+    }
+    const detected = detectProvinceFromCoords(lat, lng);
+    setProvinceId(detected.id);
+    setProvinceAutoDetected(true);
+  };
+
+  const handleMapsUrlChange = (val: string) => {
+    setMapsUrl(val);
+    const parsed = parseCoordsFromMapsUrl(val);
+    if (parsed) {
+      applyCoords(parsed.lat, parsed.lng, false);
+    }
+  };
+
+  const cancelLocating = () => {
+    geoCanceledRef.current = true;
+    if (geoTimeoutRef.current) {
+      clearTimeout(geoTimeoutRef.current);
+      geoTimeoutRef.current = null;
+    }
+    setLocating(false);
+  };
 
   const handleGetCurrentLocation = () => {
     setGeoError("");
@@ -37,22 +95,56 @@ export default function CheckoutPage() {
       setGeoError(t(locale, "errorGeoUnsupported"));
       return;
     }
+    if (geoTimeoutRef.current) clearTimeout(geoTimeoutRef.current);
+    geoCanceledRef.current = false;
     setLocating(true);
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        const { latitude, longitude } = pos.coords;
-        setLocationLat(latitude);
-        setLocationLng(longitude);
-        setMapsUrl(buildGoogleMapsUrl(latitude, longitude));
+
+    // Hard 8s safety guard so desktop browsers NEVER hang forever
+    geoTimeoutRef.current = setTimeout(() => {
+      if (!geoCanceledRef.current) {
+        geoCanceledRef.current = true;
         setLocating(false);
+        setGeoError(t(locale, "errorGeoTimeout"));
+      }
+    }, 8000);
+
+    try {
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          if (geoCanceledRef.current) return;
+          if (geoTimeoutRef.current) clearTimeout(geoTimeoutRef.current);
+          applyCoords(pos.coords.latitude, pos.coords.longitude, true);
+          setLocating(false);
+          setError("");
+        },
+        (err) => {
+          if (geoCanceledRef.current) return;
+          if (geoTimeoutRef.current) clearTimeout(geoTimeoutRef.current);
+          setLocating(false);
+          setGeoError(
+            err.code === err.TIMEOUT ? t(locale, "errorGeoTimeout") : t(locale, "errorGeoDenied")
+          );
+        },
+        { enableHighAccuracy: false, timeout: 7000, maximumAge: 60000 }
+      );
+    } catch {
+      if (geoTimeoutRef.current) clearTimeout(geoTimeoutRef.current);
+      setLocating(false);
+      setGeoError(t(locale, "errorGeoUnsupported"));
+    }
+  };
+
+  const handleProofUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === "string") {
+        setCliqProofImage(reader.result);
         setError("");
-      },
-      () => {
-        setLocating(false);
-        setGeoError(t(locale, "errorGeoDenied"));
-      },
-      { enableHighAccuracy: true, timeout: 12000, maximumAge: 0 }
-    );
+      }
+    };
+    reader.readAsDataURL(file);
   };
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -65,18 +157,29 @@ export default function CheckoutPage() {
       setError(t(locale, "errorLocationRequired"));
       return;
     }
+    if (
+      paymentMethod === "CliQ (On Checkout)" &&
+      (!cliqSenderName.trim() || !cliqProofImage)
+    ) {
+      setError(t(locale, "errorCliqRequired"));
+      return;
+    }
+
     setError("");
     const order = placeOrder({
       customerName,
       customerPhone,
       customerEmail: customerEmail.trim() || undefined,
+      provinceId: selectedProvince.id,
+      provinceName: selectedProvince.en,
       shippingCity: shippingCity.trim() || undefined,
       shippingAddress: shippingAddress.trim() || undefined,
       locationLat,
       locationLng,
       mapsUrl: mapsUrl.trim(),
       paymentMethod,
-      cliqAlias: paymentMethod === "CliQ (On Checkout)" ? cliqAlias : undefined,
+      cliqSenderName: paymentMethod === "CliQ (On Checkout)" ? cliqSenderName : undefined,
+      cliqProofImage: paymentMethod === "CliQ (On Checkout)" ? cliqProofImage : undefined,
     });
     setPlacedOrder(order);
   };
@@ -96,6 +199,13 @@ export default function CheckoutPage() {
             </h1>
             <p className="mt-2 text-sm text-ink-secondary">{t(locale, "orderRecordedBody")}</p>
 
+            {placedOrder.paymentMethod === "CliQ (On Checkout)" && (
+              <div className="mt-4 flex items-start gap-2.5 rounded-xl border border-amber-300 bg-amber-50 p-4 text-xs font-medium text-amber-900 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-200">
+                <Clock size={16} className="mt-0.5 shrink-0" />
+                <span>{t(locale, "orderCliqPendingNote")}</span>
+              </div>
+            )}
+
             <dl className="mt-6 divide-y divide-line overflow-hidden rounded-xl border border-line bg-background text-sm">
               <div className="flex justify-between px-4 py-3">
                 <dt className="text-ink-muted">{t(locale, "fullName")}</dt>
@@ -105,6 +215,12 @@ export default function CheckoutPage() {
                 <dt className="text-ink-muted">{t(locale, "phone")}</dt>
                 <dd dir="ltr" className="font-mono text-ink">
                   {placedOrder.customerPhone}
+                </dd>
+              </div>
+              <div className="flex justify-between px-4 py-3">
+                <dt className="text-ink-muted">{t(locale, "provinceLabel")}</dt>
+                <dd className="font-medium text-ink">
+                  {placedOrder.provinceName} ({formatMoney(placedOrder.shipping, locale)})
                 </dd>
               </div>
               <div className="flex justify-between px-4 py-3">
@@ -222,7 +338,7 @@ export default function CheckoutPage() {
                 </div>
               </div>
 
-              {/* Forced Google Maps Location Pin */}
+              {/* Forced Google Maps Location Pin + Auto Province Shipping */}
               <div className="rounded-2xl border border-line bg-surface p-6 soft-shadow">
                 <div className="flex items-center gap-2">
                   <MapPin size={18} strokeWidth={2} className="text-signal-red" />
@@ -232,21 +348,32 @@ export default function CheckoutPage() {
                   {t(locale, "locationRequiredHint")}
                 </p>
 
-                <button
-                  type="button"
-                  onClick={handleGetCurrentLocation}
-                  disabled={locating}
-                  className="mt-4 flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#071A4A] px-4 text-sm font-semibold text-white transition-colors hover:bg-[#0E2C73] disabled:opacity-60 dark:bg-navy"
-                >
-                  {locating ? (
-                    <Loader2 size={17} strokeWidth={2} className="animate-spin" />
-                  ) : (
-                    <LocateFixed size={17} strokeWidth={2} />
+                <div className="mt-4 flex gap-2">
+                  <button
+                    type="button"
+                    onClick={handleGetCurrentLocation}
+                    disabled={locating}
+                    className="flex h-12 flex-1 items-center justify-center gap-2 rounded-xl bg-[#071A4A] px-4 text-sm font-semibold text-white transition-colors hover:bg-[#0E2C73] disabled:opacity-70 dark:bg-navy"
+                  >
+                    {locating ? (
+                      <Loader2 size={17} strokeWidth={2} className="animate-spin" />
+                    ) : (
+                      <LocateFixed size={17} strokeWidth={2} />
+                    )}
+                    <span>
+                      {locating ? t(locale, "locating") : t(locale, "useCurrentLocation")}
+                    </span>
+                  </button>
+                  {locating && (
+                    <button
+                      type="button"
+                      onClick={cancelLocating}
+                      className="h-12 rounded-xl border border-line bg-background px-4 text-sm font-semibold text-ink hover:border-signal-red hover:text-signal-red"
+                    >
+                      {t(locale, "cancelLocate")}
+                    </button>
                   )}
-                  <span>
-                    {locating ? t(locale, "locating") : t(locale, "useCurrentLocation")}
-                  </span>
-                </button>
+                </div>
 
                 {geoError && (
                   <p className="mt-2.5 rounded-xl border border-signal-red/40 bg-signal-red/10 px-3.5 py-2 text-xs font-medium text-signal-red">
@@ -265,7 +392,7 @@ export default function CheckoutPage() {
                     dir="ltr"
                     required
                     value={mapsUrl}
-                    onChange={(e) => setMapsUrl(e.target.value)}
+                    onChange={(e) => handleMapsUrlChange(e.target.value)}
                     placeholder={t(locale, "mapsLinkPlaceholder")}
                     className={`h-11 w-full rounded-xl border bg-background px-3.5 text-sm text-ink focus:bg-surface focus:outline-none ${
                       hasValidPin ? "border-emerald-500" : "border-line focus:border-navy"
@@ -289,7 +416,36 @@ export default function CheckoutPage() {
                   )}
                 </div>
 
-                <div className="mt-4 grid grid-cols-1 gap-4 border-t border-line pt-4 sm:grid-cols-2">
+                <div className="mt-4 border-t border-line pt-4">
+                  <div className="flex items-center justify-between">
+                    <label htmlFor="chk-province" className="text-xs font-semibold text-ink-secondary">
+                      {t(locale, "provinceLabel")}
+                    </label>
+                    {provinceAutoDetected && (
+                      <span className="text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
+                        {t(locale, "provinceAutoHint")}
+                      </span>
+                    )}
+                  </div>
+                  <select
+                    id="chk-province"
+                    name="provinceId"
+                    value={provinceId}
+                    onChange={(e) => {
+                      setProvinceId(e.target.value);
+                      setProvinceAutoDetected(false);
+                    }}
+                    className="mt-1.5 h-11 w-full rounded-xl border border-line bg-background px-3.5 text-sm font-medium text-ink focus:border-navy focus:outline-none"
+                  >
+                    {JORDAN_PROVINCES.map((prov) => (
+                      <option key={prov.id} value={prov.id}>
+                        {locale === "ar" ? prov.ar : prov.en} — {formatMoney(prov.fee, locale)}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
                   <div>
                     <label htmlFor="chk-city" className="mb-1.5 block text-xs font-medium text-ink-muted">
                       {t(locale, "cityOptional")}
@@ -319,7 +475,7 @@ export default function CheckoutPage() {
                 </div>
               </div>
 
-              {/* Payment Method: Cash on Delivery & CliQ only */}
+              {/* Payment Method: Cash on Delivery & CliQ (REQUIRED name + proof image + 24h notice) */}
               <div className="rounded-2xl border border-line bg-surface p-6 soft-shadow">
                 <h2 className="text-base font-bold text-ink">{t(locale, "paymentTitle")}</h2>
                 <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -343,22 +499,53 @@ export default function CheckoutPage() {
                 </div>
 
                 {paymentMethod === "CliQ (On Checkout)" && (
-                  <div className="mt-4 rounded-xl border border-line bg-background p-4">
-                    <p className="text-xs leading-relaxed text-ink-secondary">
-                      {t(locale, "cliqNote")}
-                    </p>
-                    <div className="mt-3">
-                      <label htmlFor="chk-cliq" className="mb-1 block text-xs font-medium text-ink-secondary">
-                        {t(locale, "cliqSenderLabel")}
+                  <div className="mt-4 space-y-4 rounded-xl border border-amber-300/70 bg-amber-50/70 p-4 dark:border-amber-700/70 dark:bg-amber-950/30">
+                    <div className="flex items-start gap-2.5 text-xs font-semibold leading-relaxed text-amber-900 dark:text-amber-200">
+                      <Clock size={16} className="mt-0.5 shrink-0" />
+                      <span>{t(locale, "cliqWaitNotice")}</span>
+                    </div>
+
+                    <div>
+                      <label htmlFor="chk-cliq-name" className="mb-1.5 block text-xs font-semibold text-ink">
+                        {t(locale, "cliqSenderLabel")} *
                       </label>
                       <input
-                        id="chk-cliq"
-                        name="cliqAlias"
+                        id="chk-cliq-name"
+                        name="cliqSenderName"
                         type="text"
-                        value={cliqAlias}
-                        onChange={(e) => setCliqAlias(e.target.value)}
-                        className="h-10 w-full rounded-xl border border-line bg-surface px-3.5 text-sm text-ink focus:border-navy focus:outline-none"
+                        required
+                        value={cliqSenderName}
+                        onChange={(e) => setCliqSenderName(e.target.value)}
+                        placeholder={t(locale, "cliqSenderPlaceholder")}
+                        className="h-11 w-full rounded-xl border border-line bg-surface px-3.5 text-sm text-ink focus:border-navy focus:outline-none"
                       />
+                    </div>
+
+                    <div>
+                      <label className="mb-1.5 block text-xs font-semibold text-ink">
+                        {t(locale, "cliqProofLabel")} *
+                      </label>
+                      <label className="flex h-12 w-full cursor-pointer items-center justify-center gap-2 rounded-xl border-2 border-dashed border-line-strong bg-surface px-4 text-sm font-semibold text-ink transition-colors hover:border-navy">
+                        <Upload size={16} strokeWidth={1.75} />
+                        <span>
+                          {cliqProofImage ? t(locale, "cliqProofReady") : t(locale, "cliqProofUpload")}
+                        </span>
+                        <input
+                          type="file"
+                          accept="image/*"
+                          onChange={handleProofUpload}
+                          className="hidden"
+                        />
+                      </label>
+                      {cliqProofImage && (
+                        <div className="mt-3 overflow-hidden rounded-xl border border-line bg-surface p-2">
+                          <img
+                            src={cliqProofImage}
+                            alt="CliQ payment proof preview"
+                            className="max-h-48 w-full rounded-lg object-contain"
+                          />
+                        </div>
+                      )}
                     </div>
                   </div>
                 )}
@@ -409,9 +596,11 @@ export default function CheckoutPage() {
                     </span>
                   </div>
                   <div className="flex justify-between text-ink-secondary">
-                    <span>{t(locale, "shipping")}</span>
+                    <span>
+                      {t(locale, "shipping")} ({locale === "ar" ? selectedProvince.ar : selectedProvince.en})
+                    </span>
                     <span className="font-mono tabular-nums text-ink">
-                      {shipping === 0 ? t(locale, "free") : formatMoney(shipping, locale)}
+                      {formatMoney(shipping, locale)}
                     </span>
                   </div>
                   <div className="flex justify-between border-t border-line pt-2.5 text-base font-bold text-ink">

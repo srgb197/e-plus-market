@@ -34,7 +34,6 @@ export interface Product {
   categoryId: string;
   price: number;
   compareAtPrice?: number;
-  /** Admin-only cost tracking */
   costMode?: CostMode;
   unitCost?: number;
   packageCost?: number;
@@ -42,7 +41,10 @@ export interface Product {
   stock: number;
   rating: number;
   reviewCount: number;
+  /** Always equals images[0] when images are provided */
   imageUrl: string;
+  /** Multiple product images; first image is the hero image */
+  images?: string[];
   summary: string;
   summaryAr?: string;
   specs: Record<string, string>;
@@ -75,6 +77,8 @@ export interface Order {
   customerName: string;
   customerEmail?: string;
   customerPhone: string;
+  provinceId: string;
+  provinceName: string;
   shippingCity?: string;
   shippingAddress?: string;
   locationLat?: number;
@@ -85,7 +89,8 @@ export interface Order {
   shipping: number;
   total: number;
   paymentMethod: PaymentMethod;
-  cliqAlias?: string;
+  cliqSenderName?: string;
+  cliqProofImage?: string;
   items: OrderItem[];
   createdAt: string;
 }

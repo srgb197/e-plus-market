@@ -3,6 +3,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { INITIAL_CATEGORIES, INITIAL_ORDERS, INITIAL_PRODUCTS } from "./seed-data";
 import { generateUniqueSku } from "./format";
+import { getShippingFeeByProvince } from "./jordan";
 import { imageCache } from "./image-cache";
 import { getSupabaseBrowserClient, isSupabaseConfigured } from "./supabase/client";
 import type {
@@ -29,13 +30,16 @@ interface PlaceOrderInput {
   customerName: string;
   customerPhone: string;
   customerEmail?: string;
+  provinceId: string;
+  provinceName: string;
   shippingCity?: string;
   shippingAddress?: string;
   locationLat?: number;
   locationLng?: number;
   mapsUrl: string;
   paymentMethod: PaymentMethod;
-  cliqAlias?: string;
+  cliqSenderName?: string;
+  cliqProofImage?: string;
 }
 
 interface StoreContextValue {
@@ -119,7 +123,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       try {
         window.localStorage.setItem(STORAGE_KEYS.locale, JSON.stringify(locale));
       } catch {
-        // Ignore storage error
+        // Ignore
       }
     }
   }, [locale, hydrated]);
@@ -131,7 +135,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       try {
         window.localStorage.setItem(STORAGE_KEYS.theme, JSON.stringify(theme));
       } catch {
-        // Ignore storage error
+        // Ignore
       }
     }
   }, [theme, hydrated]);
@@ -206,6 +210,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
   const addToCart = useCallback((product: Product, quantity = 1) => {
     if (product.stock <= 0) return;
+    const heroImage = product.images?.[0] || product.imageUrl || "";
     setCart((prev) => {
       const existing = prev.find((i) => i.productId === product.id);
       if (existing) {
@@ -223,7 +228,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           nameAr: product.nameAr,
           brand: product.brand,
           price: product.price,
-          imageUrl: product.imageUrl,
+          imageUrl: heroImage,
           quantity: Math.min(product.stock, quantity),
         },
       ];
@@ -256,7 +261,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const placeOrder = useCallback(
     (input: PlaceOrderInput): Order => {
       const subtotal = Math.round(cart.reduce((s, i) => s + i.price * i.quantity, 0) * 100) / 100;
-      const shipping = subtotal >= 50 ? 0 : 2.5;
+      const shipping = getShippingFeeByProvince(input.provinceId);
       const total = Math.round((subtotal + shipping) * 100) / 100;
       const nextNum = 1001 + orders.length;
       const newOrder: Order = {
@@ -265,6 +270,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         customerName: input.customerName.trim(),
         customerPhone: input.customerPhone.trim(),
         customerEmail: input.customerEmail?.trim() || undefined,
+        provinceId: input.provinceId,
+        provinceName: input.provinceName,
         shippingCity: input.shippingCity?.trim() || undefined,
         shippingAddress: input.shippingAddress?.trim() || undefined,
         locationLat: input.locationLat,
@@ -275,7 +282,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         shipping,
         total,
         paymentMethod: input.paymentMethod,
-        cliqAlias: input.cliqAlias?.trim() || undefined,
+        cliqSenderName: input.cliqSenderName?.trim() || undefined,
+        cliqProofImage: input.cliqProofImage || undefined,
         items: cart.map((i) => ({
           productId: i.productId,
           sku: productById.get(i.productId)?.sku ?? "EP-AUTO",
@@ -308,7 +316,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           customer_name: newOrder.customerName,
           customer_phone: newOrder.customerPhone,
           customer_email: newOrder.customerEmail ?? "",
-          shipping_city: newOrder.shippingCity ?? "",
+          shipping_city: newOrder.provinceName,
           shipping_address: newOrder.shippingAddress ?? "",
           location_lat: newOrder.locationLat ?? null,
           location_lng: newOrder.locationLng ?? null,
@@ -318,7 +326,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           shipping: newOrder.shipping,
           total: newOrder.total,
           payment_method: newOrder.paymentMethod,
-          cliq_alias: newOrder.cliqAlias ?? null,
+          cliq_alias: newOrder.cliqSenderName ?? null,
         });
       }
 
@@ -327,9 +335,11 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     [cart, orders.length, productById]
   );
 
-  // Silent backend SKU uniqueness guarantee
+  // Silent backend SKU uniqueness guarantee + hero image sync
   const addProduct = useCallback(
     (product: Omit<Product, "id" | "updatedAt" | "sku"> & { sku?: string }): Product => {
+      const imgs = (product.images ?? (product.imageUrl ? [product.imageUrl] : [])).filter(Boolean);
+      const heroImage = imgs[0] ?? product.imageUrl ?? "";
       let created!: Product;
       setProducts((prev) => {
         const existingSkus = new Set(prev.map((p) => p.sku.trim().toUpperCase()));
@@ -343,6 +353,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           .replace(/^-|-$/g, "") || "item"}-${Date.now().toString(36)}`;
         created = {
           ...product,
+          images: imgs,
+          imageUrl: heroImage,
           id: `prod-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
           sku: resolvedSku,
           slug: product.slug || safeSlug,
@@ -367,9 +379,13 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           );
           nextSku = !desired || collides ? generateUniqueSku(prev, p.categoryId || p.name) : desired;
         }
+        const nextImages = patch.images !== undefined ? patch.images.filter(Boolean) : p.images;
+        const nextHero = nextImages && nextImages.length > 0 ? nextImages[0] : patch.imageUrl ?? p.imageUrl;
         return {
           ...p,
           ...patch,
+          images: nextImages,
+          imageUrl: nextHero,
           sku: nextSku,
           updatedAt: new Date().toISOString(),
         };

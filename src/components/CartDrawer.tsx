@@ -20,9 +20,6 @@ export function CartDrawer() {
 
   if (!cartOpen) return null;
 
-  const shipping = cartSubtotal >= 50 || cartSubtotal === 0 ? 0 : 2.5;
-  const total = cartSubtotal + shipping;
-
   return (
     <div
       className="fixed inset-0 z-50 flex justify-end"
@@ -137,26 +134,14 @@ export function CartDrawer() {
         {cart.length > 0 && (
           <div className="border-t border-line bg-background px-6 py-5">
             <div className="space-y-2 text-sm">
-              <div className="flex justify-between text-ink-secondary">
+              <div className="flex justify-between text-base font-bold text-ink">
                 <span>{t(locale, "subtotal")}</span>
                 <span className="font-mono tabular-nums text-ink">
                   {formatMoney(cartSubtotal, locale)}
                 </span>
               </div>
-              <div className="flex justify-between text-ink-secondary">
-                <span>{t(locale, "shipping")}</span>
-                <span className="font-mono tabular-nums text-ink">
-                  {shipping === 0 ? t(locale, "free") : formatMoney(shipping, locale)}
-                </span>
-              </div>
-              <div className="flex justify-between border-t border-line pt-2.5 text-base font-bold text-ink">
-                <span>{t(locale, "total")}</span>
-                <span className="font-mono tabular-nums">{formatMoney(total, locale)}</span>
-              </div>
+              <p className="text-xs text-ink-muted">{t(locale, "shippingRuleNote")}</p>
             </div>
-            {cartSubtotal < 50 && (
-              <p className="mt-2 text-xs text-ink-muted">{t(locale, "freeShippingHint")}</p>
-            )}
             <div className="mt-4 flex gap-2.5">
               <button
                 type="button"
