@@ -91,6 +91,14 @@ export default function CheckoutPage() {
 
   const handleGetCurrentLocation = () => {
     setGeoError("");
+    if (typeof window !== "undefined" && !window.isSecureContext) {
+      setGeoError(
+        locale === "ar"
+          ? "تحديد الموقع على آيفون يتطلب رابط HTTPS آمن (مثل رابط Vercel). افتح الموقع عبر https:// أو الصق رابط خرائط جوجل أدناه."
+          : "iPhone Chrome/Safari blocks GPS on plain http:// links. Open this site via https:// (your Vercel link) or paste your Google Maps link below."
+      );
+      return;
+    }
     if (typeof navigator === "undefined" || !("geolocation" in navigator)) {
       setGeoError(t(locale, "errorGeoUnsupported"));
       return;
@@ -99,33 +107,56 @@ export default function CheckoutPage() {
     geoCanceledRef.current = false;
     setLocating(true);
 
-    // Hard 8s safety guard so desktop browsers NEVER hang forever
+    // Hard 15s total safety guard so mobile/desktop browsers never hang forever
     geoTimeoutRef.current = setTimeout(() => {
       if (!geoCanceledRef.current) {
         geoCanceledRef.current = true;
         setLocating(false);
         setGeoError(t(locale, "errorGeoTimeout"));
       }
-    }, 8000);
+    }, 15000);
+
+    const onSuccess = (pos: GeolocationPosition) => {
+      if (geoCanceledRef.current) return;
+      if (geoTimeoutRef.current) clearTimeout(geoTimeoutRef.current);
+      applyCoords(pos.coords.latitude, pos.coords.longitude, true);
+      setLocating(false);
+      setError("");
+    };
+
+    const onPermissionOrFail = (err: GeolocationPositionError, isFallback: boolean) => {
+      if (geoCanceledRef.current) return;
+      if (err.code === err.PERMISSION_DENIED) {
+        if (geoTimeoutRef.current) clearTimeout(geoTimeoutRef.current);
+        setLocating(false);
+        setGeoError(
+          locale === "ar"
+            ? "تم رفض إذن الموقع. على آيفون: الإعدادات ← الخصوصية ← خدمات الموقع ← Chrome ← أثناء الاستخدام، أو الصق رابط خرائط جوجل."
+            : "Location permission denied. On iPhone: Settings → Privacy & Security → Location Services → Chrome → While Using the App, or paste your Google Maps link."
+        );
+        return;
+      }
+      if (!isFallback) {
+        // Retry once with lower-accuracy fast network fix (great for iPhone indoors)
+        navigator.geolocation.getCurrentPosition(
+          onSuccess,
+          (err2) => onPermissionOrFail(err2, true),
+          { enableHighAccuracy: false, timeout: 7000, maximumAge: 120000 }
+        );
+        return;
+      }
+      if (geoTimeoutRef.current) clearTimeout(geoTimeoutRef.current);
+      setLocating(false);
+      setGeoError(
+        err.code === err.TIMEOUT ? t(locale, "errorGeoTimeout") : t(locale, "errorGeoDenied")
+      );
+    };
 
     try {
       navigator.geolocation.getCurrentPosition(
-        (pos) => {
-          if (geoCanceledRef.current) return;
-          if (geoTimeoutRef.current) clearTimeout(geoTimeoutRef.current);
-          applyCoords(pos.coords.latitude, pos.coords.longitude, true);
-          setLocating(false);
-          setError("");
-        },
-        (err) => {
-          if (geoCanceledRef.current) return;
-          if (geoTimeoutRef.current) clearTimeout(geoTimeoutRef.current);
-          setLocating(false);
-          setGeoError(
-            err.code === err.TIMEOUT ? t(locale, "errorGeoTimeout") : t(locale, "errorGeoDenied")
-          );
-        },
-        { enableHighAccuracy: false, timeout: 7000, maximumAge: 60000 }
+        onSuccess,
+        (err) => onPermissionOrFail(err, false),
+        { enableHighAccuracy: true, timeout: 7000, maximumAge: 30000 }
       );
     } catch {
       if (geoTimeoutRef.current) clearTimeout(geoTimeoutRef.current);
