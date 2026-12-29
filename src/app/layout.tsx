@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import { Cairo, Inter, JetBrains_Mono } from "next/font/google";
 import "./globals.css";
 import { StoreProvider } from "@/lib/store";
+import { AuthProvider } from "@/lib/auth-context";
 import { CartDrawer } from "@/components/CartDrawer";
 
 const inter = Inter({
@@ -60,10 +61,12 @@ export default function RootLayout({
       className={`${inter.variable} ${cairo.variable} ${jetbrainsMono.variable} h-full antialiased`}
     >
       <body className="min-h-full flex flex-col font-sans bg-background text-ink transition-colors duration-200">
-        <StoreProvider>
-          {children}
-          <CartDrawer />
-        </StoreProvider>
+        <AuthProvider>
+          <StoreProvider>
+            {children}
+            <CartDrawer />
+          </StoreProvider>
+        </AuthProvider>
       </body>
     </html>
   );

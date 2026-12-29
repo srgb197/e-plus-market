@@ -2,8 +2,9 @@
 
 import Link from "next/link";
 import { useEffect, useRef } from "react";
-import { Languages, Moon, Search, ShoppingCart, Sun, X } from "lucide-react";
+import { Languages, Moon, Search, ShoppingCart, Sun, User, X } from "lucide-react";
 import { useStore } from "@/lib/store";
+import { useAuth } from "@/lib/auth-context";
 import { t } from "@/lib/i18n";
 
 interface HeaderProps {
@@ -14,6 +15,7 @@ interface HeaderProps {
 
 export function Header({ searchQuery = "", onSearchChange, showSearch = false }: HeaderProps) {
   const { cartCount, setCartOpen, locale, toggleLocale, theme, toggleTheme } = useStore();
+  const { user } = useAuth();
   const inputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
@@ -116,6 +118,14 @@ export function Header({ searchQuery = "", onSearchChange, showSearch = false }:
               <Moon size={16} strokeWidth={1.75} />
             )}
           </button>
+
+          <Link
+            href="/account"
+            aria-label={user ? user.fullName || user.email : "Account"}
+            className="flex h-10 w-10 items-center justify-center rounded-xl border border-line bg-background text-ink transition-colors hover:border-navy hover:text-navy sm:h-11 sm:w-11"
+          >
+            <User size={16} strokeWidth={1.75} className={user?.emailVerified ? "text-emerald-600 dark:text-emerald-400" : ""} />
+          </Link>
 
           <button
             type="button"

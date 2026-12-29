@@ -9,13 +9,17 @@ import {
   ExternalLink,
   Loader2,
   LocateFixed,
+  Lock,
+  MailCheck,
   MapPin,
+  RefreshCw,
   ShieldCheck,
   Upload,
 } from "lucide-react";
 import { Header } from "@/components/Header";
 import { Footer } from "@/components/Footer";
 import { useStore } from "@/lib/store";
+import { useAuth } from "@/lib/auth-context";
 import { buildGoogleMapsUrl, formatMoney, isValidMapsUrl } from "@/lib/format";
 import {
   detectProvinceFromCoords,
@@ -28,9 +32,19 @@ import type { Order, PaymentMethod } from "@/lib/types";
 
 export default function CheckoutPage() {
   const { cart, cartSubtotal, placeOrder, locale } = useStore();
+  const { user, loading: authLoading, firebaseReady, resendVerification, refreshVerification } = useAuth();
   const [customerName, setCustomerName] = useState("");
   const [customerPhone, setCustomerPhone] = useState("");
   const [customerEmail, setCustomerEmail] = useState("");
+  const [verifyBusy, setVerifyBusy] = useState(false);
+  const [verifyMsg, setVerifyMsg] = useState("");
+
+  useEffect(() => {
+    if (!user) return;
+    setCustomerName((prev) => prev || user.fullName || "");
+    setCustomerPhone((prev) => prev || user.phone || "");
+    setCustomerEmail((prev) => prev || user.email || "");
+  }, [user]);
   const [provinceId, setProvinceId] = useState<string>("amman");
   const [provinceAutoDetected, setProvinceAutoDetected] = useState(false);
   const [shippingCity, setShippingCity] = useState("");
@@ -315,6 +329,87 @@ export default function CheckoutPage() {
             >
               {t(locale, "continueShopping")}
             </Link>
+          </div>
+        ) : authLoading ? (
+          <div className="mt-6 flex justify-center rounded-2xl border border-line bg-surface p-12">
+            <Loader2 size={24} className="animate-spin text-navy" />
+          </div>
+        ) : !user ? (
+          <div className="mt-6 rounded-2xl border border-line bg-surface p-8 text-center soft-shadow sm:p-12">
+            <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-[#071A4A] text-white dark:bg-navy">
+              <Lock size={22} />
+            </div>
+            <h2 className="text-xl font-bold text-ink">
+              {locale === "ar" ? "سجّل دخولك لإتمام الطلب" : "Sign in required to checkout"}
+            </h2>
+            <p className="mx-auto mt-2 max-w-md text-sm text-ink-secondary">
+              {locale === "ar"
+                ? "يجب إنشاء حساب باستخدام البريد الإلكتروني ورقم الهاتف وكلمة المرور وتأكيد بريدك الإلكتروني قبل إتمام الطلب."
+                : "Create an account with your email, phone number, and password, and verify your email before placing an order."}
+            </p>
+            {!firebaseReady && (
+              <p className="mx-auto mt-3 max-w-md rounded-xl border border-amber-300/70 bg-amber-50/70 px-3.5 py-2 text-xs text-amber-900 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-200">
+                Firebase environment variables are not connected yet.
+              </p>
+            )}
+            <Link
+              href="/account"
+              className="mt-6 inline-flex h-12 items-center justify-center rounded-xl bg-signal-red px-7 text-sm font-bold text-white hover:bg-signal-red-hover"
+            >
+              {locale === "ar" ? "تسجيل الدخول / إنشاء حساب" : "Sign in / Create account"}
+            </Link>
+          </div>
+        ) : !user.emailVerified ? (
+          <div className="mt-6 rounded-2xl border border-amber-300/80 bg-surface p-8 text-center soft-shadow sm:p-12">
+            <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300">
+              <MailCheck size={24} />
+            </div>
+            <h2 className="text-xl font-bold text-ink">
+              {locale === "ar" ? "يرجى تأكيد بريدك الإلكتروني" : "Verify your email to checkout"}
+            </h2>
+            <p className="mx-auto mt-2 max-w-md text-sm text-ink-secondary">
+              {locale === "ar"
+                ? `أرسلنا رابط تحقق إلى ${user.email}. افتح الرابط ثم اضغط تحديث.`
+                : `We sent a verification link to ${user.email}. Open it in your inbox, then tap refresh.`}
+            </p>
+            {verifyMsg && (
+              <p className="mx-auto mt-3 max-w-md text-xs font-semibold text-navy">{verifyMsg}</p>
+            )}
+            <div className="mt-6 flex flex-wrap justify-center gap-3">
+              <button
+                type="button"
+                disabled={verifyBusy}
+                onClick={async () => {
+                  setVerifyBusy(true);
+                  const ok = await refreshVerification();
+                  setVerifyBusy(false);
+                  setVerifyMsg(
+                    ok
+                      ? "Email verified!"
+                      : locale === "ar"
+                      ? "لم يتم التحقق بعد. افتح الرابط أولاً."
+                      : "Still not verified. Click the link in your email first."
+                  );
+                }}
+                className="flex h-11 items-center gap-2 rounded-xl bg-[#071A4A] px-5 text-sm font-semibold text-white hover:bg-[#0E2C73] dark:bg-navy"
+              >
+                <RefreshCw size={15} className={verifyBusy ? "animate-spin" : ""} />
+                {locale === "ar" ? "تم التحقق — تحديث" : "I verified — refresh"}
+              </button>
+              <button
+                type="button"
+                disabled={verifyBusy}
+                onClick={async () => {
+                  setVerifyBusy(true);
+                  const r = await resendVerification();
+                  setVerifyBusy(false);
+                  setVerifyMsg(r.message);
+                }}
+                className="h-11 rounded-xl border border-line bg-background px-5 text-sm font-semibold text-ink hover:border-navy"
+              >
+                {locale === "ar" ? "إعادة إرسال الرابط" : "Resend link"}
+              </button>
+            </div>
           </div>
         ) : (
           <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-12">
