@@ -1,5 +1,5 @@
-import type { Metadata } from "next";
-import { Inter, JetBrains_Mono } from "next/font/google";
+import type { Metadata, Viewport } from "next";
+import { Cairo, Inter, JetBrains_Mono } from "next/font/google";
 import "./globals.css";
 import { StoreProvider } from "@/lib/store";
 import { CartDrawer } from "@/components/CartDrawer";
@@ -7,7 +7,14 @@ import { CartDrawer } from "@/components/CartDrawer";
 const inter = Inter({
   variable: "--font-inter",
   subsets: ["latin"],
-  weight: ["400", "500", "600"],
+  weight: ["400", "500", "600", "700"],
+  display: "swap",
+});
+
+const cairo = Cairo({
+  variable: "--font-cairo",
+  subsets: ["arabic", "latin"],
+  weight: ["600", "700", "800"],
   display: "swap",
 });
 
@@ -19,9 +26,25 @@ const jetbrainsMono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "E-Plus Market — Everyday Marketplace",
-  description:
-    "Fast multi-category retail catalog with edge-cached imagery, lazy loading across 360+ SKUs, and an integrated operations admin panel.",
+  title: "E-Plus Market",
+  description: "Everything you need, delivered fast across Jordan.",
+  manifest: "/manifest.webmanifest",
+  icons: {
+    icon: "/logo.jpg",
+    apple: "/apple-icon.jpg",
+    shortcut: "/logo.jpg",
+  },
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: "default",
+    title: "E-Plus Market",
+  },
+};
+
+export const viewport: Viewport = {
+  themeColor: "#071a4a",
+  width: "device-width",
+  initialScale: 1,
 };
 
 export default function RootLayout({
@@ -30,8 +53,13 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" className={`${inter.variable} ${jetbrainsMono.variable} h-full antialiased`}>
-      <body className="min-h-full flex flex-col font-sans bg-background text-ink">
+    <html
+      lang="en"
+      dir="ltr"
+      suppressHydrationWarning
+      className={`${inter.variable} ${cairo.variable} ${jetbrainsMono.variable} h-full antialiased`}
+    >
+      <body className="min-h-full flex flex-col font-sans bg-background text-ink transition-colors duration-200">
         <StoreProvider>
           {children}
           <CartDrawer />

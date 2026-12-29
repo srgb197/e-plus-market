@@ -1,38 +1,26 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import Link from "next/link";
-import { ArrowDownRight, ArrowRight, Database, RotateCcw, SlidersHorizontal } from "lucide-react";
+import { ArrowDown, ArrowRight, FolderOpen, RotateCcw, ShoppingBag, SlidersHorizontal } from "lucide-react";
 import { Header } from "./Header";
+import { Footer } from "./Footer";
 import { ProductCard } from "./ProductCard";
 import { CachedImage } from "./CachedImage";
 import { useStore } from "@/lib/store";
-import { imageCache } from "@/lib/image-cache";
-import { formatMoney } from "@/lib/seed-data";
+import { t } from "@/lib/i18n";
 
 const BATCH_SIZE = 24;
 
-type SortOption = "featured" | "price-asc" | "price-desc" | "rating" | "newest";
+type SortOption = "featured" | "price-asc" | "price-desc" | "newest";
 
 export function Storefront() {
-  const { products, categories, supabaseReady } = useStore();
+  const { products, categories, locale } = useStore();
   const [selectedCategory, setSelectedCategory] = useState<string>("all");
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [sortBy, setSortBy] = useState<SortOption>("featured");
   const [inStockOnly, setInStockOnly] = useState<boolean>(false);
   const [visibleCount, setVisibleCount] = useState<number>(BATCH_SIZE);
-  const [cachedCount, setCachedCount] = useState<number>(0);
   const sentinelRef = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    const syncStats = async () => {
-      const s = await imageCache.getStats();
-      setCachedCount(Math.max(s.memoryEntries, s.cacheApiEntries));
-    };
-    void syncStats();
-    const unsub = imageCache.subscribe(() => void syncStats());
-    return unsub;
-  }, []);
 
   const activeCategories = useMemo(
     () => categories.filter((c) => c.isActive).sort((a, b) => a.sortOrder - b.sortOrder),
@@ -48,11 +36,6 @@ export function Storefront() {
     return map;
   }, [products]);
 
-  const featuredProducts = useMemo(
-    () => products.filter((p) => p.isActive && p.featured).slice(0, 4),
-    [products]
-  );
-
   const filteredProducts = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     const list = products.filter((p) => {
@@ -62,8 +45,8 @@ export function Storefront() {
       if (q) {
         return (
           p.name.toLowerCase().includes(q) ||
-          p.brand.toLowerCase().includes(q) ||
-          p.sku.toLowerCase().includes(q)
+          (p.nameAr || "").toLowerCase().includes(q) ||
+          p.brand.toLowerCase().includes(q)
         );
       }
       return true;
@@ -77,14 +60,11 @@ export function Storefront() {
       case "price-desc":
         sorted.sort((a, b) => b.price - a.price);
         break;
-      case "rating":
-        sorted.sort((a, b) => b.rating - a.rating || b.reviewCount - a.reviewCount);
-        break;
       case "newest":
         sorted.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
         break;
       default:
-        sorted.sort((a, b) => Number(b.featured) - Number(a.featured) || b.rating - a.rating);
+        sorted.sort((a, b) => Number(b.featured) - Number(a.featured) || b.updatedAt.localeCompare(a.updatedAt));
         break;
     }
     return sorted;
@@ -115,206 +95,192 @@ export function Storefront() {
   const activeCategoryObj = activeCategories.find((c) => c.id === selectedCategory);
   const hasFilters = selectedCategory !== "all" || searchQuery.trim() !== "" || inStockOnly;
 
-  const scrollToCatalog = () => {
-    document.getElementById("catalog")?.scrollIntoView({ behavior: "smooth" });
+  const jumpTo = (id: string) => {
+    document.getElementById(id)?.scrollIntoView({ behavior: "smooth" });
+  };
+
+  const handleSelectCategoryCard = (categoryId: string) => {
+    setSelectedCategory(categoryId);
+    jumpTo("products");
   };
 
   return (
-    <div className="min-h-screen bg-background">
+    <div className="flex min-h-screen flex-col bg-background">
       <Header searchQuery={searchQuery} onSearchChange={setSearchQuery} showSearch />
 
-      <main className="mx-auto max-w-[1440px] px-4 sm:px-6 lg:px-8">
-        {/* Split Storefront Hero */}
-        <section className="grid grid-cols-1 gap-8 border-b border-line py-10 lg:grid-cols-12 lg:items-center lg:py-14">
-          <div className="lg:col-span-6">
-            <div className="mb-5 flex items-center gap-3">
-              <div className="h-1 w-8 bg-signal-red" />
-              <span className="font-mono text-xs text-ink-secondary">
-                {supabaseReady ? "Supabase live catalog" : "Local catalog engine"} · Service Worker cache
-              </span>
-            </div>
-
-            <h1 className="max-w-xl text-3xl font-semibold leading-[1.12] tracking-[-0.03em] text-navy sm:text-[44px]">
-              Everyday electronics, carry, beauty, and home goods stocked to ship
-            </h1>
-
-            <p className="mt-4 max-w-lg text-[15px] leading-6 text-ink-secondary">
-              Browse {products.filter((p) => p.isActive).length} indexed SKUs across{" "}
-              {activeCategories.length} departments. Images stream lazily through an immutable edge
-              cache and persistent browser cache built for high daily traffic.
-            </p>
-
-            <div className="mt-7 flex flex-wrap items-center gap-3">
-              <button
-                type="button"
-                onClick={scrollToCatalog}
-                className="flex h-11 items-center gap-2 rounded-[4px] bg-signal-red px-5 text-sm font-medium text-white transition-colors hover:bg-signal-red-hover"
-              >
-                Browse catalog
-                <ArrowDownRight size={16} strokeWidth={1.5} />
-              </button>
-              <Link
-                href="/admin"
-                className="flex h-11 items-center gap-2 rounded-[4px] border border-navy bg-surface px-5 text-sm font-medium text-navy transition-colors hover:bg-navy hover:text-white"
-              >
-                Open admin panel
-                <ArrowRight size={16} strokeWidth={1.5} />
-              </Link>
-            </div>
-
-            <dl className="mt-9 grid max-w-lg grid-cols-3 border-t border-line pt-6">
-              <div>
-                <dt className="text-xs text-ink-muted">Active SKUs</dt>
-                <dd className="mt-1 font-mono text-xl font-medium tabular-nums text-ink">
-                  {products.filter((p) => p.isActive).length}
-                </dd>
-              </div>
-              <div className="border-l border-line pl-4">
-                <dt className="text-xs text-ink-muted">Departments</dt>
-                <dd className="mt-1 font-mono text-xl font-medium tabular-nums text-ink">
-                  {activeCategories.length}
-                </dd>
-              </div>
-              <div className="border-l border-line pl-4">
-                <dt className="text-xs text-ink-muted">Cached images</dt>
-                <dd className="mt-1 font-mono text-xl font-medium tabular-nums text-navy">
-                  {cachedCount}
-                </dd>
-              </div>
-            </dl>
-          </div>
-
-          <div className="lg:col-span-6">
-            <div className="border border-line bg-surface p-4">
-              <div className="mb-3 flex items-center justify-between border-b border-line pb-3">
-                <div className="flex items-center gap-2.5">
-                  <img
-                    src="/logo.jpg"
-                    alt="E-Plus Market mark"
-                    className="h-7 w-7 rounded-[2px] border border-line object-contain"
-                  />
-                  <span className="text-sm font-medium text-ink">Featured dispatch</span>
+      <main className="mx-auto w-full max-w-[1380px] flex-1 px-4 sm:px-6 lg:px-8">
+        {/* Expanded Brand Hero (no mock products, no admin links, no tech jargon) */}
+        <section className="py-8 sm:py-12 lg:py-16">
+          <div className="overflow-hidden rounded-3xl border border-line bg-[#071A4A] text-white shadow-xl">
+            <div className="grid grid-cols-1 items-center gap-10 px-6 py-12 sm:px-12 sm:py-16 lg:grid-cols-12 lg:gap-12 lg:px-16 lg:py-24">
+              <div className="animate-fade-up lg:col-span-7">
+                <div className="mb-6 flex items-center gap-3">
+                  <span className="h-1.5 w-10 rounded-full bg-signal-red" />
+                  <span className="text-sm font-semibold tracking-wide text-white/85">
+                    {t(locale, "heroEyebrow")}
+                  </span>
                 </div>
-                <span className="font-mono text-[11px] text-ink-muted">Updated daily</span>
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                {featuredProducts.map((item) => (
-                  <Link
-                    key={item.id}
-                    href={`/product/${item.slug}`}
-                    className="group flex flex-col border border-line bg-background p-2 transition-colors hover:border-navy"
+
+                <h1 className="max-w-2xl text-3xl font-bold leading-[1.12] tracking-[-0.03em] text-white sm:text-5xl lg:text-[56px]">
+                  {t(locale, "heroTitle")}
+                </h1>
+
+                <p className="mt-5 max-w-xl text-base leading-7 text-white/75 sm:text-lg">
+                  {t(locale, "heroBody")}
+                </p>
+
+                <div className="mt-9 flex flex-col gap-3 sm:flex-row sm:items-center sm:gap-4">
+                  <button
+                    type="button"
+                    onClick={() => jumpTo("categories")}
+                    className="flex h-12 items-center justify-center gap-2 rounded-xl bg-signal-red px-7 text-sm font-semibold text-white transition-colors hover:bg-signal-red-hover sm:h-13 sm:text-[15px]"
                   >
-                    <CachedImage
-                      src={item.imageUrl}
-                      alt={item.name}
-                      priority
-                      aspectClass="aspect-[4/3]"
+                    <span>{t(locale, "heroCta")}</span>
+                    <ArrowDown size={17} strokeWidth={2} />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => jumpTo("products")}
+                    className="flex h-12 items-center justify-center gap-2 rounded-xl border border-white/25 bg-white/10 px-7 text-sm font-semibold text-white backdrop-blur-sm transition-colors hover:bg-white/20 sm:h-13 sm:text-[15px]"
+                  >
+                    <span>{t(locale, "heroSecondary")}</span>
+                    <ArrowRight size={17} strokeWidth={2} className="rtl:rotate-180" />
+                  </button>
+                </div>
+              </div>
+
+              <div className="animate-fade-up-delay flex justify-center lg:col-span-5 lg:justify-end">
+                <div className="relative flex w-full max-w-[300px] items-center justify-center sm:max-w-[340px]">
+                  <div className="absolute -start-4 top-10 h-2.5 w-16 rounded-full bg-signal-red/90" />
+                  <div className="absolute -start-8 top-18 h-2.5 w-20 rounded-full bg-signal-red/65" />
+                  <div className="relative overflow-hidden rounded-[28px] border-4 border-white/15 bg-white p-5 shadow-2xl">
+                    <img
+                      src="/logo.jpg"
+                      alt="E-Plus Market"
+                      className="h-52 w-52 object-contain sm:h-64 sm:w-64"
                     />
-                    <div className="mt-2.5 flex items-baseline justify-between gap-2 px-0.5">
-                      <span className="truncate text-xs font-medium text-ink group-hover:text-navy">
-                        {item.name}
-                      </span>
-                      <span className="shrink-0 font-mono text-xs font-medium tabular-nums text-ink">
-                        {formatMoney(item.price)}
-                      </span>
-                    </div>
-                  </Link>
-                ))}
+                  </div>
+                </div>
               </div>
             </div>
           </div>
         </section>
 
-        {/* Department Rail */}
-        <section id="catalog" className="scroll-mt-20 pt-8">
-          <div className="flex items-end justify-between gap-4 border-b border-line pb-4">
+        {/* Categories Section */}
+        <section id="categories" className="scroll-mt-24 py-8 sm:py-12">
+          <div className="mb-8 flex items-end justify-between gap-4">
             <div>
-              <h2 className="text-xl font-semibold tracking-[-0.02em] text-ink">
-                {activeCategoryObj ? activeCategoryObj.name : "All departments"}
+              <h2 className="text-2xl font-bold tracking-[-0.02em] text-ink sm:text-3xl">
+                {t(locale, "categoriesHeading")}
               </h2>
-              <p className="mt-1 text-sm text-ink-secondary">
-                {activeCategoryObj
-                  ? activeCategoryObj.description
-                  : "Showing indexed inventory sorted by availability and demand"}
+              <p className="mt-1.5 text-sm text-ink-secondary sm:text-base">
+                {t(locale, "categoriesSub")}
               </p>
             </div>
-            <div className="hidden items-center gap-2 font-mono text-xs tabular-nums text-ink-muted sm:flex">
-              <Database size={14} strokeWidth={1.5} />
-              <span>
-                {visibleProducts.length} / {filteredProducts.length} rendered
-              </span>
-            </div>
           </div>
 
-          <div className="flex overflow-x-auto border-b border-line bg-surface">
-            <button
-              type="button"
-              onClick={() => setSelectedCategory("all")}
-              className={`relative flex h-12 shrink-0 items-center gap-2 border-r border-line px-4 text-sm font-medium transition-colors ${
-                selectedCategory === "all"
-                  ? "bg-navy text-white"
-                  : "text-ink-secondary hover:bg-background hover:text-ink"
-              }`}
-            >
-              {selectedCategory === "all" && (
-                <span className="absolute bottom-0 left-0 right-0 h-[3px] bg-signal-red" />
-              )}
-              <span>All</span>
-              <span
-                className={`font-mono text-xs tabular-nums ${
-                  selectedCategory === "all" ? "text-white/75" : "text-ink-muted"
-                }`}
-              >
-                {products.filter((p) => p.isActive).length}
-              </span>
-            </button>
-
-            {activeCategories.map((cat) => {
-              const active = selectedCategory === cat.id;
-              return (
-                <button
-                  key={cat.id}
-                  type="button"
-                  onClick={() => setSelectedCategory(cat.id)}
-                  className={`relative flex h-12 shrink-0 items-center gap-2 border-r border-line px-4 text-sm font-medium transition-colors ${
-                    active
-                      ? "bg-navy text-white"
-                      : "text-ink-secondary hover:bg-background hover:text-ink"
-                  }`}
-                >
-                  {active && (
-                    <span className="absolute bottom-0 left-0 right-0 h-[3px] bg-signal-red" />
-                  )}
-                  <span>{cat.name}</span>
-                  <span
-                    className={`font-mono text-xs tabular-nums ${
-                      active ? "text-white/75" : "text-ink-muted"
+          {activeCategories.length === 0 ? (
+            <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-line-strong bg-surface px-6 py-16 text-center">
+              <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-inset text-ink-muted">
+                <FolderOpen size={24} strokeWidth={1.5} />
+              </div>
+              <p className="text-base font-semibold text-ink">{t(locale, "categoriesEmptyTitle")}</p>
+              <p className="mt-1.5 max-w-sm text-sm text-ink-muted">
+                {t(locale, "categoriesEmptyBody")}
+              </p>
+            </div>
+          ) : (
+            <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4 sm:gap-5">
+              {activeCategories.map((cat) => {
+                const name = locale === "ar" && cat.nameAr ? cat.nameAr : cat.name;
+                const count = countByCategory.get(cat.id) ?? 0;
+                const selected = selectedCategory === cat.id;
+                return (
+                  <button
+                    key={cat.id}
+                    type="button"
+                    onClick={() => handleSelectCategoryCard(cat.id)}
+                    className={`card-interactive group overflow-hidden rounded-2xl border bg-surface text-start soft-shadow ${
+                      selected ? "border-signal-red ring-2 ring-signal-red/20" : "border-line hover:border-navy"
                     }`}
                   >
-                    {countByCategory.get(cat.id) ?? 0}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
+                    <div className="aspect-[4/3] w-full overflow-hidden border-b border-line bg-inset">
+                      {cat.imageUrl ? (
+                        <CachedImage
+                          src={cat.imageUrl}
+                          alt={name}
+                          aspectClass="aspect-[4/3]"
+                          className="transition-transform duration-300 group-hover:scale-105"
+                        />
+                      ) : (
+                        <div className="flex h-full w-full items-center justify-center text-ink-muted">
+                          <FolderOpen size={30} strokeWidth={1.25} />
+                        </div>
+                      )}
+                    </div>
+                    <div className="p-4">
+                      <h3 className="truncate text-sm font-bold text-ink sm:text-base">{name}</h3>
+                      <p className="mt-0.5 text-xs text-ink-muted tabular-nums">
+                        {count} {locale === "ar" ? "منتج" : count === 1 ? "item" : "items"}
+                      </p>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </section>
 
-          {/* Filter Toolbar */}
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line bg-background py-3">
-            <div className="flex flex-wrap items-center gap-3">
-              <div className="flex items-center gap-2 text-xs text-ink-secondary">
-                <SlidersHorizontal size={14} strokeWidth={1.5} />
-                <span>Filter</span>
+        {/* Products Section */}
+        <section id="products" className="scroll-mt-24 py-8 sm:py-12">
+          <div className="mb-6 flex flex-col justify-between gap-4 border-b border-line pb-5 sm:flex-row sm:items-end">
+            <div>
+              <h2 className="text-2xl font-bold tracking-[-0.02em] text-ink sm:text-3xl">
+                {activeCategoryObj
+                  ? locale === "ar" && activeCategoryObj.nameAr
+                    ? activeCategoryObj.nameAr
+                    : activeCategoryObj.name
+                  : t(locale, "productsHeading")}
+              </h2>
+              {activeCategoryObj && (
+                <p className="mt-1 text-sm text-ink-secondary">
+                  {locale === "ar" && activeCategoryObj.descriptionAr
+                    ? activeCategoryObj.descriptionAr
+                    : activeCategoryObj.description}
+                </p>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2.5">
+              <div className="flex items-center gap-2 text-xs text-ink-muted">
+                <SlidersHorizontal size={14} strokeWidth={1.75} />
               </div>
 
-              <label className="flex cursor-pointer items-center gap-2 rounded-[4px] border border-line bg-surface px-3 py-1.5 text-xs text-ink">
+              <label className="flex h-10 cursor-pointer items-center gap-2 rounded-xl border border-line bg-surface px-3.5 text-xs font-medium text-ink">
                 <input
+                  id="in-stock-filter"
+                  name="in-stock-filter"
                   type="checkbox"
                   checked={inStockOnly}
                   onChange={(e) => setInStockOnly(e.target.checked)}
-                  className="h-3.5 w-3.5 accent-navy"
+                  className="h-4 w-4 accent-[#071A4A]"
                 />
-                <span>In stock only</span>
+                <span>{t(locale, "inStockOnly")}</span>
               </label>
+
+              <select
+                id="sort-select"
+                name="sort"
+                value={sortBy}
+                onChange={(e) => setSortBy(e.target.value as SortOption)}
+                aria-label={t(locale, "sortLabel")}
+                className="h-10 rounded-xl border border-line bg-surface px-3.5 text-xs font-medium text-ink focus:border-navy focus:outline-none"
+              >
+                <option value="featured">{t(locale, "sortFeatured")}</option>
+                <option value="price-asc">{t(locale, "sortPriceAsc")}</option>
+                <option value="price-desc">{t(locale, "sortPriceDesc")}</option>
+                <option value="newest">{t(locale, "sortNewest")}</option>
+              </select>
 
               {hasFilters && (
                 <button
@@ -324,97 +290,86 @@ export function Storefront() {
                     setSearchQuery("");
                     setInStockOnly(false);
                   }}
-                  className="flex items-center gap-1.5 rounded-[4px] border border-line bg-surface px-3 py-1.5 text-xs text-signal-red transition-colors hover:border-signal-red"
+                  className="flex h-10 items-center gap-1.5 rounded-xl border border-signal-red/40 bg-surface px-3.5 text-xs font-semibold text-signal-red transition-colors hover:bg-signal-red hover:text-white"
                 >
-                  <RotateCcw size={12} strokeWidth={1.5} />
-                  Reset
+                  <RotateCcw size={13} strokeWidth={1.75} />
+                  {t(locale, "reset")}
                 </button>
               )}
             </div>
-
-            <div className="flex items-center gap-2">
-              <label htmlFor="sort-select" className="text-xs text-ink-muted">
-                Sort
-              </label>
-              <select
-                id="sort-select"
-                value={sortBy}
-                onChange={(e) => setSortBy(e.target.value as SortOption)}
-                className="h-8 rounded-[4px] border border-line bg-surface px-2.5 text-xs text-ink focus:border-navy focus:outline-none"
-              >
-                <option value="featured">Featured</option>
-                <option value="price-asc">Price: Low to high</option>
-                <option value="price-desc">Price: High to low</option>
-                <option value="rating">Highest rated</option>
-                <option value="newest">Recently updated</option>
-              </select>
-            </div>
           </div>
 
-          {/* Product Grid */}
-          {visibleProducts.length === 0 ? (
-            <div className="my-12 border border-line bg-surface p-12 text-center">
-              <p className="text-sm font-medium text-ink">No matching products found</p>
-              <p className="mt-1 text-sm text-ink-muted">
-                Adjust your search term or clear department filters.
-              </p>
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 gap-4 py-6 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-              {visibleProducts.map((product, index) => (
-                <ProductCard key={product.id} product={product} priority={index < 4} />
-              ))}
+          {activeCategories.length > 0 && (
+            <div className="mb-6 flex gap-2 overflow-x-auto pb-1">
+              <button
+                type="button"
+                onClick={() => setSelectedCategory("all")}
+                className={`h-10 shrink-0 rounded-xl border px-4 text-sm font-semibold transition-colors ${
+                  selectedCategory === "all"
+                    ? "border-[#071A4A] bg-[#071A4A] text-white dark:border-navy dark:bg-navy"
+                    : "border-line bg-surface text-ink-secondary hover:border-navy hover:text-ink"
+                }`}
+              >
+                {t(locale, "allCategories")}
+              </button>
+              {activeCategories.map((cat) => {
+                const name = locale === "ar" && cat.nameAr ? cat.nameAr : cat.name;
+                const active = selectedCategory === cat.id;
+                return (
+                  <button
+                    key={cat.id}
+                    type="button"
+                    onClick={() => setSelectedCategory(cat.id)}
+                    className={`h-10 shrink-0 rounded-xl border px-4 text-sm font-semibold transition-colors ${
+                      active
+                        ? "border-[#071A4A] bg-[#071A4A] text-white dark:border-navy dark:bg-navy"
+                        : "border-line bg-surface text-ink-secondary hover:border-navy hover:text-ink"
+                    }`}
+                  >
+                    {name}
+                  </button>
+                );
+              })}
             </div>
           )}
 
-          {/* Lazy-load Sentinel */}
-          <div ref={sentinelRef} className="flex flex-col items-center justify-center border-t border-line py-8">
-            <p className="font-mono text-xs tabular-nums text-ink-muted">
-              Showing {visibleProducts.length} of {filteredProducts.length} products
-            </p>
-            {visibleCount < filteredProducts.length && (
-              <button
-                type="button"
-                onClick={() =>
-                  setVisibleCount((prev) => Math.min(filteredProducts.length, prev + BATCH_SIZE))
-                }
-                className="mt-3 h-10 rounded-[4px] border border-navy bg-surface px-5 text-sm font-medium text-navy transition-colors hover:bg-navy hover:text-white"
-              >
-                Load next {Math.min(BATCH_SIZE, filteredProducts.length - visibleCount)} products
-              </button>
-            )}
-          </div>
+          {visibleProducts.length === 0 ? (
+            <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-line-strong bg-surface px-6 py-20 text-center">
+              <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-inset text-ink-muted">
+                <ShoppingBag size={24} strokeWidth={1.5} />
+              </div>
+              <p className="text-base font-semibold text-ink">{t(locale, "productsEmptyTitle")}</p>
+              <p className="mt-1.5 max-w-sm text-sm text-ink-muted">
+                {t(locale, "productsEmptyBody")}
+              </p>
+            </div>
+          ) : (
+            <>
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 sm:gap-5 lg:grid-cols-3 xl:grid-cols-4">
+                {visibleProducts.map((product, index) => (
+                  <ProductCard key={product.id} product={product} priority={index < 4} />
+                ))}
+              </div>
+
+              {visibleCount < filteredProducts.length && (
+                <div ref={sentinelRef} className="mt-10 flex justify-center">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setVisibleCount((prev) => Math.min(filteredProducts.length, prev + BATCH_SIZE))
+                    }
+                    className="h-12 rounded-xl border border-navy bg-surface px-6 text-sm font-semibold text-navy transition-colors hover:bg-navy hover:text-white"
+                  >
+                    {t(locale, "loadMore")}
+                  </button>
+                </div>
+              )}
+            </>
+          )}
         </section>
       </main>
 
-      <footer className="mt-8 border-t border-line bg-surface">
-        <div className="mx-auto flex max-w-[1440px] flex-col items-start justify-between gap-6 px-4 py-8 sm:flex-row sm:items-center sm:px-6 lg:px-8">
-          <div className="flex items-center gap-3">
-            <img
-              src="/logo.jpg"
-              alt="E-Plus Market"
-              className="h-9 w-9 rounded-[4px] border border-line object-contain"
-            />
-            <div>
-              <div className="text-sm font-semibold text-navy">E-Plus Market</div>
-              <div className="font-mono text-[11px] text-ink-muted">
-                Edge-cached catalog · Ready for Vercel and Supabase
-              </div>
-            </div>
-          </div>
-          <div className="flex flex-wrap items-center gap-6 text-sm text-ink-secondary">
-            <Link href="/" className="hover:text-navy">
-              Storefront
-            </Link>
-            <Link href="/checkout" className="hover:text-navy">
-              Checkout
-            </Link>
-            <Link href="/admin" className="hover:text-navy">
-              Admin panel
-            </Link>
-          </div>
-        </div>
-      </footer>
+      <Footer />
     </div>
   );
 }

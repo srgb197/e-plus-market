@@ -2,23 +2,40 @@
 
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { INITIAL_CATEGORIES, INITIAL_ORDERS, INITIAL_PRODUCTS } from "./seed-data";
+import { generateUniqueSku } from "./format";
 import { imageCache } from "./image-cache";
 import { getSupabaseBrowserClient, isSupabaseConfigured } from "./supabase/client";
-import type { CartItem, Category, Order, OrderStatus, Product } from "./types";
+import type {
+  CartItem,
+  Category,
+  Locale,
+  Order,
+  OrderStatus,
+  PaymentMethod,
+  Product,
+  Theme,
+} from "./types";
 
 const STORAGE_KEYS = {
-  products: "eplus_products_v1",
-  categories: "eplus_categories_v1",
-  orders: "eplus_orders_v1",
-  cart: "eplus_cart_v1",
+  products: "eplus_products_v2",
+  categories: "eplus_categories_v2",
+  orders: "eplus_orders_v2",
+  cart: "eplus_cart_v2",
+  locale: "eplus_locale_v2",
+  theme: "eplus_theme_v2",
 };
 
 interface PlaceOrderInput {
   customerName: string;
-  customerEmail: string;
-  shippingCity: string;
-  shippingAddress: string;
-  paymentMethod: Order["paymentMethod"];
+  customerPhone: string;
+  customerEmail?: string;
+  shippingCity?: string;
+  shippingAddress?: string;
+  locationLat?: number;
+  locationLng?: number;
+  mapsUrl: string;
+  paymentMethod: PaymentMethod;
+  cliqAlias?: string;
 }
 
 interface StoreContextValue {
@@ -30,6 +47,12 @@ interface StoreContextValue {
   setCartOpen: (open: boolean) => void;
   hydrated: boolean;
   supabaseReady: boolean;
+  locale: Locale;
+  setLocale: (locale: Locale) => void;
+  toggleLocale: () => void;
+  theme: Theme;
+  setTheme: (theme: Theme) => void;
+  toggleTheme: () => void;
   productById: Map<string, Product>;
   productBySlug: Map<string, Product>;
   categoryById: Map<string, Category>;
@@ -40,13 +63,16 @@ interface StoreContextValue {
   removeFromCart: (productId: string) => void;
   clearCart: () => void;
   placeOrder: (input: PlaceOrderInput) => Order;
-  addProduct: (product: Omit<Product, "id" | "updatedAt">) => Product;
+  addProduct: (
+    product: Omit<Product, "id" | "updatedAt" | "sku"> & { sku?: string }
+  ) => Product;
   updateProduct: (id: string, patch: Partial<Product>) => void;
   deleteProduct: (id: string) => void;
   addCategory: (category: Omit<Category, "id" | "sortOrder">) => Category;
   updateCategory: (id: string, patch: Partial<Category>) => void;
+  deleteCategory: (id: string) => void;
   updateOrderStatus: (orderId: string, status: OrderStatus) => void;
-  resetDemoData: () => void;
+  resetDatabaseEmpty: () => void;
 }
 
 const StoreContext = createContext<StoreContextValue | null>(null);
@@ -68,6 +94,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const [orders, setOrders] = useState<Order[]>(INITIAL_ORDERS);
   const [cart, setCart] = useState<CartItem[]>([]);
   const [cartOpen, setCartOpen] = useState(false);
+  const [locale, setLocale] = useState<Locale>("en");
+  const [theme, setTheme] = useState<Theme>("light");
   const [hydrated, setHydrated] = useState(false);
 
   useEffect(() => {
@@ -75,9 +103,38 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     setCategories(safeRead<Category[]>(STORAGE_KEYS.categories, INITIAL_CATEGORIES));
     setOrders(safeRead<Order[]>(STORAGE_KEYS.orders, INITIAL_ORDERS));
     setCart(safeRead<CartItem[]>(STORAGE_KEYS.cart, []));
+    const savedLocale = safeRead<Locale>(STORAGE_KEYS.locale, "en");
+    const savedTheme = safeRead<Theme>(STORAGE_KEYS.theme, "light");
+    setLocale(savedLocale === "ar" ? "ar" : "en");
+    setTheme(savedTheme === "dark" ? "dark" : "light");
     setHydrated(true);
     imageCache.registerServiceWorker();
   }, []);
+
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    document.documentElement.lang = locale;
+    document.documentElement.dir = locale === "ar" ? "rtl" : "ltr";
+    if (hydrated) {
+      try {
+        window.localStorage.setItem(STORAGE_KEYS.locale, JSON.stringify(locale));
+      } catch {
+        // Ignore storage error
+      }
+    }
+  }, [locale, hydrated]);
+
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    document.documentElement.classList.toggle("dark", theme === "dark");
+    if (hydrated) {
+      try {
+        window.localStorage.setItem(STORAGE_KEYS.theme, JSON.stringify(theme));
+      } catch {
+        // Ignore storage error
+      }
+    }
+  }, [theme, hydrated]);
 
   useEffect(() => {
     if (!hydrated) return;
@@ -114,6 +171,14 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       // Ignore quota exceeded
     }
   }, [cart, hydrated]);
+
+  const toggleLocale = useCallback(() => {
+    setLocale((prev) => (prev === "en" ? "ar" : "en"));
+  }, []);
+
+  const toggleTheme = useCallback(() => {
+    setTheme((prev) => (prev === "light" ? "dark" : "light"));
+  }, []);
 
   const productById = useMemo(() => {
     const map = new Map<string, Product>();
@@ -154,8 +219,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         ...prev,
         {
           productId: product.id,
-          sku: product.sku,
           name: product.name,
+          nameAr: product.nameAr,
           brand: product.brand,
           price: product.price,
           imageUrl: product.imageUrl,
@@ -191,24 +256,29 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const placeOrder = useCallback(
     (input: PlaceOrderInput): Order => {
       const subtotal = Math.round(cart.reduce((s, i) => s + i.price * i.quantity, 0) * 100) / 100;
-      const shipping = subtotal >= 100 ? 0 : 6.5;
+      const shipping = subtotal >= 50 ? 0 : 2.5;
       const total = Math.round((subtotal + shipping) * 100) / 100;
-      const nextNum = 4829 + orders.length;
+      const nextNum = 1001 + orders.length;
       const newOrder: Order = {
-        id: `ord-${nextNum}`,
+        id: `ord-${Date.now()}`,
         orderNumber: `EP-${nextNum}`,
         customerName: input.customerName.trim(),
-        customerEmail: input.customerEmail.trim(),
-        shippingCity: input.shippingCity.trim(),
-        shippingAddress: input.shippingAddress.trim(),
+        customerPhone: input.customerPhone.trim(),
+        customerEmail: input.customerEmail?.trim() || undefined,
+        shippingCity: input.shippingCity?.trim() || undefined,
+        shippingAddress: input.shippingAddress?.trim() || undefined,
+        locationLat: input.locationLat,
+        locationLng: input.locationLng,
+        mapsUrl: input.mapsUrl.trim(),
         status: "Pending",
         subtotal,
         shipping,
         total,
         paymentMethod: input.paymentMethod,
+        cliqAlias: input.cliqAlias?.trim() || undefined,
         items: cart.map((i) => ({
           productId: i.productId,
-          sku: i.sku,
+          sku: productById.get(i.productId)?.sku ?? "EP-AUTO",
           name: i.name,
           unitPrice: i.price,
           quantity: i.quantity,
@@ -221,7 +291,11 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         prev.map((p) => {
           const ordered = cart.find((i) => i.productId === p.id);
           if (!ordered) return p;
-          return { ...p, stock: Math.max(0, p.stock - ordered.quantity), updatedAt: new Date().toISOString() };
+          return {
+            ...p,
+            stock: Math.max(0, p.stock - ordered.quantity),
+            updatedAt: new Date().toISOString(),
+          };
         })
       );
       setCart([]);
@@ -232,35 +306,74 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           id: newOrder.id,
           order_number: newOrder.orderNumber,
           customer_name: newOrder.customerName,
-          customer_email: newOrder.customerEmail,
-          shipping_city: newOrder.shippingCity,
-          shipping_address: newOrder.shippingAddress,
+          customer_phone: newOrder.customerPhone,
+          customer_email: newOrder.customerEmail ?? "",
+          shipping_city: newOrder.shippingCity ?? "",
+          shipping_address: newOrder.shippingAddress ?? "",
+          location_lat: newOrder.locationLat ?? null,
+          location_lng: newOrder.locationLng ?? null,
+          maps_url: newOrder.mapsUrl,
           status: newOrder.status,
           subtotal: newOrder.subtotal,
           shipping: newOrder.shipping,
           total: newOrder.total,
           payment_method: newOrder.paymentMethod,
+          cliq_alias: newOrder.cliqAlias ?? null,
         });
       }
 
       return newOrder;
     },
-    [cart, orders.length]
+    [cart, orders.length, productById]
   );
 
-  const addProduct = useCallback((product: Omit<Product, "id" | "updatedAt">): Product => {
-    const created: Product = {
-      ...product,
-      id: `prod-${product.sku.toLowerCase()}-${Date.now()}`,
-      updatedAt: new Date().toISOString(),
-    };
-    setProducts((prev) => [created, ...prev]);
-    return created;
-  }, []);
+  // Silent backend SKU uniqueness guarantee
+  const addProduct = useCallback(
+    (product: Omit<Product, "id" | "updatedAt" | "sku"> & { sku?: string }): Product => {
+      let created!: Product;
+      setProducts((prev) => {
+        const existingSkus = new Set(prev.map((p) => p.sku.trim().toUpperCase()));
+        let resolvedSku = (product.sku || "").trim().toUpperCase();
+        if (!resolvedSku || existingSkus.has(resolvedSku)) {
+          resolvedSku = generateUniqueSku(prev, product.categoryId || product.name);
+        }
+        const safeSlug = `${product.name
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, "-")
+          .replace(/^-|-$/g, "") || "item"}-${Date.now().toString(36)}`;
+        created = {
+          ...product,
+          id: `prod-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          sku: resolvedSku,
+          slug: product.slug || safeSlug,
+          updatedAt: new Date().toISOString(),
+        };
+        return [created, ...prev];
+      });
+      return created;
+    },
+    []
+  );
 
   const updateProduct = useCallback((id: string, patch: Partial<Product>) => {
     setProducts((prev) =>
-      prev.map((p) => (p.id === id ? { ...p, ...patch, updatedAt: new Date().toISOString() } : p))
+      prev.map((p) => {
+        if (p.id !== id) return p;
+        let nextSku = p.sku;
+        if (patch.sku !== undefined) {
+          const desired = patch.sku.trim().toUpperCase();
+          const collides = prev.some(
+            (other) => other.id !== id && other.sku.trim().toUpperCase() === desired
+          );
+          nextSku = !desired || collides ? generateUniqueSku(prev, p.categoryId || p.name) : desired;
+        }
+        return {
+          ...p,
+          ...patch,
+          sku: nextSku,
+          updatedAt: new Date().toISOString(),
+        };
+      })
     );
   }, []);
 
@@ -271,7 +384,13 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
   const addCategory = useCallback(
     (category: Omit<Category, "id" | "sortOrder">): Category => {
-      const id = category.slug.toLowerCase().replace(/[^a-z0-9-]+/g, "-");
+      const baseSlug =
+        category.slug
+          .toLowerCase()
+          .replace(/[^a-z0-9-]+/g, "-")
+          .replace(/^-|-$/g, "") || `cat-${Date.now().toString(36)}`;
+      const exists = categories.some((c) => c.id === baseSlug);
+      const id = exists ? `${baseSlug}-${Date.now().toString(36)}` : baseSlug;
       const created: Category = {
         ...category,
         id,
@@ -281,23 +400,42 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       setCategories((prev) => [...prev, created]);
       return created;
     },
-    [categories.length]
+    [categories]
   );
 
   const updateCategory = useCallback((id: string, patch: Partial<Category>) => {
     setCategories((prev) => prev.map((c) => (c.id === id ? { ...c, ...patch } : c)));
   }, []);
 
+  const deleteCategory = useCallback((id: string) => {
+    setCategories((prev) => prev.filter((c) => c.id !== id));
+  }, []);
+
   const updateOrderStatus = useCallback((orderId: string, status: OrderStatus) => {
     setOrders((prev) => prev.map((o) => (o.id === orderId ? { ...o, status } : o)));
   }, []);
 
-  const resetDemoData = useCallback(() => {
-    setProducts(INITIAL_PRODUCTS);
-    setCategories(INITIAL_CATEGORIES);
-    setOrders(INITIAL_ORDERS);
+  const resetDatabaseEmpty = useCallback(() => {
+    setProducts([]);
+    setCategories([]);
+    setOrders([]);
     setCart([]);
-    Object.values(STORAGE_KEYS).forEach((k) => window.localStorage.removeItem(k));
+    [
+      STORAGE_KEYS.products,
+      STORAGE_KEYS.categories,
+      STORAGE_KEYS.orders,
+      STORAGE_KEYS.cart,
+      "eplus_products_v1",
+      "eplus_categories_v1",
+      "eplus_orders_v1",
+      "eplus_cart_v1",
+    ].forEach((k) => {
+      try {
+        window.localStorage.removeItem(k);
+      } catch {
+        // Ignore
+      }
+    });
   }, []);
 
   const value = useMemo<StoreContextValue>(
@@ -310,6 +448,12 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       setCartOpen,
       hydrated,
       supabaseReady: isSupabaseConfigured,
+      locale,
+      setLocale,
+      toggleLocale,
+      theme,
+      setTheme,
+      toggleTheme,
       productById,
       productBySlug,
       categoryById,
@@ -325,8 +469,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       deleteProduct,
       addCategory,
       updateCategory,
+      deleteCategory,
       updateOrderStatus,
-      resetDemoData,
+      resetDatabaseEmpty,
     }),
     [
       products,
@@ -335,6 +480,10 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       cart,
       cartOpen,
       hydrated,
+      locale,
+      toggleLocale,
+      theme,
+      toggleTheme,
       productById,
       productBySlug,
       categoryById,
@@ -350,8 +499,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       deleteProduct,
       addCategory,
       updateCategory,
+      deleteCategory,
       updateOrderStatus,
-      resetDemoData,
+      resetDatabaseEmpty,
     ]
   );
 

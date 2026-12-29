@@ -1,4 +1,4 @@
-const CACHE_NAME = "eplus-image-cache-v1";
+const CACHE_NAME = "eplus-pwa-v2";
 const MAX_ENTRIES = 450;
 
 self.addEventListener("install", () => {
@@ -12,7 +12,7 @@ self.addEventListener("activate", (event) => {
       .then((keys) =>
         Promise.all(
           keys
-            .filter((key) => key.startsWith("eplus-image-cache-") && key !== CACHE_NAME)
+            .filter((key) => key.startsWith("eplus-") && key !== CACHE_NAME)
             .map((key) => caches.delete(key))
         )
       )
@@ -33,19 +33,21 @@ self.addEventListener("fetch", (event) => {
   if (req.method !== "GET") return;
 
   const url = new URL(req.url);
-  const isCacheableImage =
+  if (url.origin !== self.location.origin) return;
+
+  const isCacheableAsset =
     url.pathname.startsWith("/api/product-image/") ||
     url.pathname === "/logo.jpg" ||
+    url.pathname === "/icon-192.jpg" ||
+    url.pathname === "/icon-512.jpg" ||
     url.pathname.startsWith("/images/");
 
-  if (!isCacheableImage) return;
+  if (!isCacheableAsset) return;
 
   event.respondWith(
     caches.open(CACHE_NAME).then(async (cache) => {
       const cached = await cache.match(req);
-      if (cached) {
-        return cached;
-      }
+      if (cached) return cached;
 
       const response = await fetch(req);
       if (response.ok) {

@@ -2,219 +2,400 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { ArrowLeft, CheckCircle2, ShieldCheck } from "lucide-react";
+import { ArrowLeft, CheckCircle2, ExternalLink, Loader2, LocateFixed, MapPin, ShieldCheck } from "lucide-react";
 import { Header } from "@/components/Header";
+import { Footer } from "@/components/Footer";
 import { useStore } from "@/lib/store";
-import { formatMoney } from "@/lib/seed-data";
-import type { Order } from "@/lib/types";
+import { buildGoogleMapsUrl, formatMoney, isValidMapsUrl } from "@/lib/format";
+import { t } from "@/lib/i18n";
+import type { Order, PaymentMethod } from "@/lib/types";
 
 export default function CheckoutPage() {
-  const { cart, cartSubtotal, placeOrder } = useStore();
+  const { cart, cartSubtotal, placeOrder, locale } = useStore();
   const [customerName, setCustomerName] = useState("");
+  const [customerPhone, setCustomerPhone] = useState("");
   const [customerEmail, setCustomerEmail] = useState("");
   const [shippingCity, setShippingCity] = useState("");
   const [shippingAddress, setShippingAddress] = useState("");
-  const [paymentMethod, setPaymentMethod] = useState<Order["paymentMethod"]>("Card");
+  const [locationLat, setLocationLat] = useState<number | undefined>(undefined);
+  const [locationLng, setLocationLng] = useState<number | undefined>(undefined);
+  const [mapsUrl, setMapsUrl] = useState("");
+  const [locating, setLocating] = useState(false);
+  const [geoError, setGeoError] = useState("");
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("Cash on Delivery");
+  const [cliqAlias, setCliqAlias] = useState("");
   const [placedOrder, setPlacedOrder] = useState<Order | null>(null);
   const [error, setError] = useState("");
 
-  const shipping = cartSubtotal >= 100 || cartSubtotal === 0 ? 0 : 6.5;
+  const shipping = cartSubtotal >= 50 || cartSubtotal === 0 ? 0 : 2.5;
   const total = cartSubtotal + shipping;
+  const hasValidPin = isValidMapsUrl(mapsUrl);
+
+  const handleGetCurrentLocation = () => {
+    setGeoError("");
+    if (typeof navigator === "undefined" || !("geolocation" in navigator)) {
+      setGeoError(t(locale, "errorGeoUnsupported"));
+      return;
+    }
+    setLocating(true);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        const { latitude, longitude } = pos.coords;
+        setLocationLat(latitude);
+        setLocationLng(longitude);
+        setMapsUrl(buildGoogleMapsUrl(latitude, longitude));
+        setLocating(false);
+        setError("");
+      },
+      () => {
+        setLocating(false);
+        setGeoError(t(locale, "errorGeoDenied"));
+      },
+      { enableHighAccuracy: true, timeout: 12000, maximumAge: 0 }
+    );
+  };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!customerName.trim() || !customerEmail.trim() || !shippingCity.trim() || !shippingAddress.trim()) {
-      setError("Please complete all required shipping fields.");
+    if (!customerName.trim() || customerPhone.trim().length < 7) {
+      setError(t(locale, "errorRequiredFields"));
+      return;
+    }
+    if (!hasValidPin) {
+      setError(t(locale, "errorLocationRequired"));
       return;
     }
     setError("");
     const order = placeOrder({
       customerName,
-      customerEmail,
-      shippingCity,
-      shippingAddress,
+      customerPhone,
+      customerEmail: customerEmail.trim() || undefined,
+      shippingCity: shippingCity.trim() || undefined,
+      shippingAddress: shippingAddress.trim() || undefined,
+      locationLat,
+      locationLng,
+      mapsUrl: mapsUrl.trim(),
       paymentMethod,
+      cliqAlias: paymentMethod === "CliQ (On Checkout)" ? cliqAlias : undefined,
     });
     setPlacedOrder(order);
   };
 
   if (placedOrder) {
     return (
-      <div className="min-h-screen bg-background">
+      <div className="flex min-h-screen flex-col bg-background">
         <Header />
-        <main className="mx-auto max-w-2xl px-4 py-14 sm:px-6">
-          <div className="border border-line bg-surface p-8">
-            <div className="flex items-center gap-3 text-[#166534]">
-              <CheckCircle2 size={22} strokeWidth={1.5} />
-              <span className="font-mono text-xs font-medium">Order confirmed</span>
+        <main className="mx-auto w-full max-w-2xl flex-1 px-4 py-14 sm:px-6">
+          <div className="animate-fade-up rounded-2xl border border-line bg-surface p-8 soft-shadow">
+            <div className="flex items-center gap-2.5 text-emerald-600 dark:text-emerald-400">
+              <CheckCircle2 size={24} strokeWidth={1.75} />
+              <span className="text-sm font-semibold">{t(locale, "orderConfirmed")}</span>
             </div>
-            <h1 className="mt-3 text-2xl font-semibold tracking-[-0.02em] text-ink">
-              Order {placedOrder.orderNumber} recorded
+            <h1 className="mt-3 text-2xl font-bold tracking-[-0.02em] text-ink">
+              {t(locale, "orderRecorded")} ({placedOrder.orderNumber})
             </h1>
-            <p className="mt-2 text-sm text-ink-secondary">
-              Inventory has been updated and the order is queued in the admin panel under{" "}
-              <span className="font-medium text-ink">Pending</span>.
-            </p>
+            <p className="mt-2 text-sm text-ink-secondary">{t(locale, "orderRecordedBody")}</p>
 
-            <dl className="mt-6 divide-y divide-line border border-line bg-background text-sm">
+            <dl className="mt-6 divide-y divide-line overflow-hidden rounded-xl border border-line bg-background text-sm">
               <div className="flex justify-between px-4 py-3">
-                <dt className="text-ink-muted">Customer</dt>
-                <dd className="text-ink">{placedOrder.customerName}</dd>
+                <dt className="text-ink-muted">{t(locale, "fullName")}</dt>
+                <dd className="font-medium text-ink">{placedOrder.customerName}</dd>
               </div>
               <div className="flex justify-between px-4 py-3">
-                <dt className="text-ink-muted">Destination</dt>
-                <dd className="text-ink">{placedOrder.shippingCity}</dd>
+                <dt className="text-ink-muted">{t(locale, "phone")}</dt>
+                <dd dir="ltr" className="font-mono text-ink">
+                  {placedOrder.customerPhone}
+                </dd>
               </div>
               <div className="flex justify-between px-4 py-3">
-                <dt className="text-ink-muted">Payment</dt>
-                <dd className="text-ink">{placedOrder.paymentMethod}</dd>
+                <dt className="text-ink-muted">{t(locale, "paymentTitle")}</dt>
+                <dd className="font-medium text-ink">{placedOrder.paymentMethod}</dd>
               </div>
-              <div className="flex justify-between px-4 py-3 font-medium">
-                <dt className="text-ink">Total</dt>
-                <dd className="font-mono tabular-nums text-navy">{formatMoney(placedOrder.total)}</dd>
+              <div className="flex justify-between px-4 py-3">
+                <dt className="text-ink-muted">{t(locale, "total")}</dt>
+                <dd className="font-mono font-bold tabular-nums text-navy">
+                  {formatMoney(placedOrder.total, locale)}
+                </dd>
               </div>
             </dl>
 
             <div className="mt-6 flex flex-wrap gap-3">
               <Link
                 href="/"
-                className="flex h-10 items-center rounded-[4px] bg-navy px-4 text-sm font-medium text-white hover:bg-navy-hover"
+                className="flex h-11 items-center rounded-xl bg-[#071A4A] px-5 text-sm font-semibold text-white hover:bg-[#0E2C73] dark:bg-navy"
               >
-                Continue shopping
+                {t(locale, "continueShopping")}
               </Link>
-              <Link
-                href="/admin"
-                className="flex h-10 items-center rounded-[4px] border border-line bg-surface px-4 text-sm font-medium text-ink hover:bg-background"
+              <a
+                href={placedOrder.mapsUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex h-11 items-center gap-2 rounded-xl border border-line bg-surface px-5 text-sm font-semibold text-ink hover:border-navy"
               >
-                View in admin panel
-              </Link>
+                <ExternalLink size={15} strokeWidth={1.75} />
+                {t(locale, "openMaps")}
+              </a>
             </div>
           </div>
         </main>
+        <Footer />
       </div>
     );
   }
 
   return (
-    <div className="min-h-screen bg-background">
+    <div className="flex min-h-screen flex-col bg-background">
       <Header />
-      <main className="mx-auto max-w-[1160px] px-4 py-8 sm:px-6 lg:px-8">
-        <Link href="/" className="inline-flex items-center gap-1.5 text-sm text-ink-secondary hover:text-navy">
-          <ArrowLeft size={15} strokeWidth={1.5} />
-          Back to storefront
+      <main className="mx-auto w-full max-w-[1160px] flex-1 px-4 py-8 sm:px-6 lg:px-8">
+        <Link
+          href="/"
+          className="inline-flex items-center gap-1.5 text-sm font-medium text-ink-secondary hover:text-navy"
+        >
+          <ArrowLeft size={16} strokeWidth={1.75} className="rtl:rotate-180" />
+          {t(locale, "backToStore")}
         </Link>
 
-        <h1 className="mt-4 text-2xl font-semibold tracking-[-0.02em] text-ink">Checkout</h1>
+        <h1 className="mt-4 text-2xl font-bold tracking-[-0.02em] text-ink sm:text-3xl">
+          {t(locale, "checkoutTitle")}
+        </h1>
 
         {cart.length === 0 ? (
-          <div className="mt-6 border border-line bg-surface p-10 text-center">
-            <p className="text-sm text-ink-secondary">Your cart is empty.</p>
+          <div className="mt-6 rounded-2xl border border-line bg-surface p-12 text-center soft-shadow">
+            <p className="text-sm text-ink-secondary">{t(locale, "emptyCartTitle")}</p>
             <Link
               href="/"
-              className="mt-4 inline-flex h-10 items-center rounded-[4px] bg-navy px-4 text-sm font-medium text-white hover:bg-navy-hover"
+              className="mt-4 inline-flex h-11 items-center rounded-xl bg-[#071A4A] px-5 text-sm font-semibold text-white hover:bg-[#0E2C73] dark:bg-navy"
             >
-              Browse products
+              {t(locale, "continueShopping")}
             </Link>
           </div>
         ) : (
-          <div className="mt-6 grid grid-cols-1 gap-8 lg:grid-cols-12">
+          <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-12">
             <form onSubmit={handleSubmit} className="space-y-6 lg:col-span-7">
-              <div className="border border-line bg-surface p-6">
-                <h2 className="text-sm font-medium text-ink">Shipping details</h2>
+              {/* Contact */}
+              <div className="rounded-2xl border border-line bg-surface p-6 soft-shadow">
+                <h2 className="text-base font-bold text-ink">{t(locale, "contactTitle")}</h2>
                 <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
                   <div>
-                    <label className="mb-1.5 block text-xs text-ink-secondary">Full name</label>
+                    <label htmlFor="chk-name" className="mb-1.5 block text-xs font-semibold text-ink-secondary">
+                      {t(locale, "fullName")} *
+                    </label>
                     <input
+                      id="chk-name"
+                      name="customerName"
                       type="text"
+                      required
                       value={customerName}
                       onChange={(e) => setCustomerName(e.target.value)}
-                      placeholder="Rami Haddad"
-                      className="h-10 w-full rounded-[4px] border border-line bg-background px-3 text-sm text-ink focus:border-navy focus:bg-surface focus:outline-none"
+                      className="h-11 w-full rounded-xl border border-line bg-background px-3.5 text-sm text-ink focus:border-navy focus:bg-surface focus:outline-none"
                     />
                   </div>
                   <div>
-                    <label className="mb-1.5 block text-xs text-ink-secondary">Email</label>
+                    <label htmlFor="chk-phone" className="mb-1.5 block text-xs font-semibold text-ink-secondary">
+                      {t(locale, "phone")} *
+                    </label>
                     <input
+                      id="chk-phone"
+                      name="customerPhone"
+                      type="tel"
+                      dir="ltr"
+                      required
+                      value={customerPhone}
+                      onChange={(e) => setCustomerPhone(e.target.value)}
+                      placeholder={t(locale, "phonePlaceholder")}
+                      className="h-11 w-full rounded-xl border border-line bg-background px-3.5 text-sm text-ink focus:border-navy focus:bg-surface focus:outline-none"
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label htmlFor="chk-email" className="mb-1.5 block text-xs font-semibold text-ink-secondary">
+                      {t(locale, "emailOptional")}
+                    </label>
+                    <input
+                      id="chk-email"
+                      name="customerEmail"
                       type="email"
                       value={customerEmail}
                       onChange={(e) => setCustomerEmail(e.target.value)}
-                      placeholder="name@example.com"
-                      className="h-10 w-full rounded-[4px] border border-line bg-background px-3 text-sm text-ink focus:border-navy focus:bg-surface focus:outline-none"
+                      className="h-11 w-full rounded-xl border border-line bg-background px-3.5 text-sm text-ink focus:border-navy focus:bg-surface focus:outline-none"
                     />
                   </div>
+                </div>
+              </div>
+
+              {/* Forced Google Maps Location Pin */}
+              <div className="rounded-2xl border border-line bg-surface p-6 soft-shadow">
+                <div className="flex items-center gap-2">
+                  <MapPin size={18} strokeWidth={2} className="text-signal-red" />
+                  <h2 className="text-base font-bold text-ink">{t(locale, "locationTitle")}</h2>
+                </div>
+                <p className="mt-1.5 text-xs leading-relaxed text-ink-muted">
+                  {t(locale, "locationRequiredHint")}
+                </p>
+
+                <button
+                  type="button"
+                  onClick={handleGetCurrentLocation}
+                  disabled={locating}
+                  className="mt-4 flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#071A4A] px-4 text-sm font-semibold text-white transition-colors hover:bg-[#0E2C73] disabled:opacity-60 dark:bg-navy"
+                >
+                  {locating ? (
+                    <Loader2 size={17} strokeWidth={2} className="animate-spin" />
+                  ) : (
+                    <LocateFixed size={17} strokeWidth={2} />
+                  )}
+                  <span>
+                    {locating ? t(locale, "locating") : t(locale, "useCurrentLocation")}
+                  </span>
+                </button>
+
+                {geoError && (
+                  <p className="mt-2.5 rounded-xl border border-signal-red/40 bg-signal-red/10 px-3.5 py-2 text-xs font-medium text-signal-red">
+                    {geoError}
+                  </p>
+                )}
+
+                <div className="mt-4">
+                  <label htmlFor="chk-maps" className="mb-1.5 block text-xs font-semibold text-ink-secondary">
+                    {t(locale, "mapsLinkLabel")} *
+                  </label>
+                  <input
+                    id="chk-maps"
+                    name="mapsUrl"
+                    type="url"
+                    dir="ltr"
+                    required
+                    value={mapsUrl}
+                    onChange={(e) => setMapsUrl(e.target.value)}
+                    placeholder={t(locale, "mapsLinkPlaceholder")}
+                    className={`h-11 w-full rounded-xl border bg-background px-3.5 text-sm text-ink focus:bg-surface focus:outline-none ${
+                      hasValidPin ? "border-emerald-500" : "border-line focus:border-navy"
+                    }`}
+                  />
+                  {hasValidPin && (
+                    <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <span className="font-semibold text-emerald-700 dark:text-emerald-400">
+                        {t(locale, "locationSaved")}
+                      </span>
+                      <a
+                        href={mapsUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 font-medium text-navy hover:underline"
+                      >
+                        <ExternalLink size={12} strokeWidth={1.75} />
+                        {t(locale, "openMaps")}
+                      </a>
+                    </div>
+                  )}
+                </div>
+
+                <div className="mt-4 grid grid-cols-1 gap-4 border-t border-line pt-4 sm:grid-cols-2">
                   <div>
-                    <label className="mb-1.5 block text-xs text-ink-secondary">City</label>
+                    <label htmlFor="chk-city" className="mb-1.5 block text-xs font-medium text-ink-muted">
+                      {t(locale, "cityOptional")}
+                    </label>
                     <input
+                      id="chk-city"
+                      name="shippingCity"
                       type="text"
                       value={shippingCity}
                       onChange={(e) => setShippingCity(e.target.value)}
-                      placeholder="Amman"
-                      className="h-10 w-full rounded-[4px] border border-line bg-background px-3 text-sm text-ink focus:border-navy focus:bg-surface focus:outline-none"
+                      className="h-10 w-full rounded-xl border border-line bg-background px-3.5 text-sm text-ink focus:border-navy focus:bg-surface focus:outline-none"
                     />
                   </div>
                   <div>
-                    <label className="mb-1.5 block text-xs text-ink-secondary">Street address</label>
+                    <label htmlFor="chk-addr" className="mb-1.5 block text-xs font-medium text-ink-muted">
+                      {t(locale, "addressOptional")}
+                    </label>
                     <input
+                      id="chk-addr"
+                      name="shippingAddress"
                       type="text"
                       value={shippingAddress}
                       onChange={(e) => setShippingAddress(e.target.value)}
-                      placeholder="14 Main Street, Apt 4"
-                      className="h-10 w-full rounded-[4px] border border-line bg-background px-3 text-sm text-ink focus:border-navy focus:bg-surface focus:outline-none"
+                      className="h-10 w-full rounded-xl border border-line bg-background px-3.5 text-sm text-ink focus:border-navy focus:bg-surface focus:outline-none"
                     />
                   </div>
                 </div>
               </div>
 
-              <div className="border border-line bg-surface p-6">
-                <h2 className="text-sm font-medium text-ink">Payment method</h2>
-                <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
-                  {(["Card", "Cash on delivery", "Wallet"] as Order["paymentMethod"][]).map((method) => (
-                    <button
-                      key={method}
-                      type="button"
-                      onClick={() => setPaymentMethod(method)}
-                      className={`h-11 rounded-[4px] border px-3 text-sm font-medium transition-colors ${
-                        paymentMethod === method
-                          ? "border-navy bg-navy text-white"
-                          : "border-line bg-background text-ink-secondary hover:border-navy hover:text-ink"
-                      }`}
-                    >
-                      {method}
-                    </button>
-                  ))}
+              {/* Payment Method: Cash on Delivery & CliQ only */}
+              <div className="rounded-2xl border border-line bg-surface p-6 soft-shadow">
+                <h2 className="text-base font-bold text-ink">{t(locale, "paymentTitle")}</h2>
+                <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  {(["Cash on Delivery", "CliQ (On Checkout)"] as PaymentMethod[]).map((method) => {
+                    const active = paymentMethod === method;
+                    return (
+                      <button
+                        key={method}
+                        type="button"
+                        onClick={() => setPaymentMethod(method)}
+                        className={`h-13 rounded-xl border px-4 text-sm font-semibold transition-colors ${
+                          active
+                            ? "border-[#071A4A] bg-[#071A4A] text-white dark:border-navy dark:bg-navy"
+                            : "border-line bg-background text-ink-secondary hover:border-navy hover:text-ink"
+                        }`}
+                      >
+                        {method === "Cash on Delivery" ? t(locale, "cod") : t(locale, "cliq")}
+                      </button>
+                    );
+                  })}
                 </div>
+
+                {paymentMethod === "CliQ (On Checkout)" && (
+                  <div className="mt-4 rounded-xl border border-line bg-background p-4">
+                    <p className="text-xs leading-relaxed text-ink-secondary">
+                      {t(locale, "cliqNote")}
+                    </p>
+                    <div className="mt-3">
+                      <label htmlFor="chk-cliq" className="mb-1 block text-xs font-medium text-ink-secondary">
+                        {t(locale, "cliqSenderLabel")}
+                      </label>
+                      <input
+                        id="chk-cliq"
+                        name="cliqAlias"
+                        type="text"
+                        value={cliqAlias}
+                        onChange={(e) => setCliqAlias(e.target.value)}
+                        className="h-10 w-full rounded-xl border border-line bg-surface px-3.5 text-sm text-ink focus:border-navy focus:outline-none"
+                      />
+                    </div>
+                  </div>
+                )}
               </div>
 
               {error && (
-                <div className="border border-signal-red bg-[#FDEEEF] px-4 py-3 text-sm text-signal-red">
+                <div className="rounded-xl border border-signal-red/50 bg-signal-red/10 px-4 py-3 text-sm font-medium text-signal-red">
                   {error}
                 </div>
               )}
 
               <button
                 type="submit"
-                className="flex h-12 w-full items-center justify-center rounded-[4px] bg-signal-red text-sm font-medium text-white transition-colors hover:bg-signal-red-hover"
+                className="flex h-13 w-full items-center justify-center rounded-xl bg-signal-red text-base font-bold text-white transition-colors hover:bg-signal-red-hover"
               >
-                Place order — {formatMoney(total)}
+                {t(locale, "placeOrder")} — {formatMoney(total, locale)}
               </button>
             </form>
 
             <aside className="lg:col-span-5">
-              <div className="border border-line bg-surface p-6">
-                <h2 className="border-b border-line pb-3 text-sm font-medium text-ink">
-                  Order summary ({cart.reduce((s, i) => s + i.quantity, 0)})
+              <div className="rounded-2xl border border-line bg-surface p-6 soft-shadow">
+                <h2 className="border-b border-line pb-3 text-base font-bold text-ink">
+                  {t(locale, "shoppingCart")} ({cart.reduce((s, i) => s + i.quantity, 0)})
                 </h2>
                 <ul className="divide-y divide-line">
                   {cart.map((item) => (
-                    <li key={item.productId} className="flex items-center justify-between gap-3 py-3 text-sm">
+                    <li key={item.productId} className="flex items-center justify-between gap-3 py-3.5 text-sm">
                       <div className="min-w-0">
-                        <p className="truncate font-medium text-ink">{item.name}</p>
-                        <p className="font-mono text-[11px] text-ink-muted">
-                          {item.sku} · Qty {item.quantity}
+                        <p className="truncate font-semibold text-ink">
+                          {locale === "ar" && item.nameAr ? item.nameAr : item.name}
+                        </p>
+                        <p className="text-xs text-ink-muted">
+                          {t(locale, "qty")}: {item.quantity}
                         </p>
                       </div>
-                      <span className="shrink-0 font-mono tabular-nums text-ink">
-                        {formatMoney(item.price * item.quantity)}
+                      <span className="shrink-0 font-mono font-semibold tabular-nums text-ink">
+                        {formatMoney(item.price * item.quantity, locale)}
                       </span>
                     </li>
                   ))}
@@ -222,30 +403,35 @@ export default function CheckoutPage() {
 
                 <div className="mt-4 space-y-2 border-t border-line pt-4 text-sm">
                   <div className="flex justify-between text-ink-secondary">
-                    <span>Subtotal</span>
-                    <span className="font-mono tabular-nums text-ink">{formatMoney(cartSubtotal)}</span>
-                  </div>
-                  <div className="flex justify-between text-ink-secondary">
-                    <span>Shipping</span>
+                    <span>{t(locale, "subtotal")}</span>
                     <span className="font-mono tabular-nums text-ink">
-                      {shipping === 0 ? "Free" : formatMoney(shipping)}
+                      {formatMoney(cartSubtotal, locale)}
                     </span>
                   </div>
-                  <div className="flex justify-between border-t border-line pt-2 text-base font-medium text-ink">
-                    <span>Total</span>
-                    <span className="font-mono tabular-nums text-navy">{formatMoney(total)}</span>
+                  <div className="flex justify-between text-ink-secondary">
+                    <span>{t(locale, "shipping")}</span>
+                    <span className="font-mono tabular-nums text-ink">
+                      {shipping === 0 ? t(locale, "free") : formatMoney(shipping, locale)}
+                    </span>
+                  </div>
+                  <div className="flex justify-between border-t border-line pt-2.5 text-base font-bold text-ink">
+                    <span>{t(locale, "total")}</span>
+                    <span className="font-mono tabular-nums text-navy">
+                      {formatMoney(total, locale)}
+                    </span>
                   </div>
                 </div>
 
                 <div className="mt-4 flex items-center gap-2 border-t border-line pt-4 text-xs text-ink-muted">
-                  <ShieldCheck size={14} strokeWidth={1.5} className="text-navy" />
-                  <span>Orders persist locally and sync to Supabase once connected</span>
+                  <ShieldCheck size={15} strokeWidth={1.75} className="text-navy" />
+                  <span>{t(locale, "deliveryPerk")}</span>
                 </div>
               </div>
             </aside>
           </div>
         )}
       </main>
+      <Footer />
     </div>
   );
 }

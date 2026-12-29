@@ -1,3 +1,6 @@
+export type Locale = "en" | "ar";
+export type Theme = "light" | "dark";
+
 export type OrderStatus =
   | "Pending"
   | "Packed"
@@ -5,12 +8,18 @@ export type OrderStatus =
   | "Delivered"
   | "Cancelled";
 
+export type PaymentMethod = "Cash on Delivery" | "CliQ (On Checkout)";
+
+export type CostMode = "unit" | "package";
+
 export interface Category {
   id: string;
   name: string;
+  nameAr?: string;
   slug: string;
   description: string;
-  accentHex: string;
+  descriptionAr?: string;
+  imageUrl: string;
   sortOrder: number;
   isActive: boolean;
 }
@@ -20,15 +29,22 @@ export interface Product {
   sku: string;
   slug: string;
   name: string;
+  nameAr?: string;
   brand: string;
   categoryId: string;
   price: number;
   compareAtPrice?: number;
+  /** Admin-only cost tracking */
+  costMode?: CostMode;
+  unitCost?: number;
+  packageCost?: number;
+  piecesPerPackage?: number;
   stock: number;
   rating: number;
   reviewCount: number;
   imageUrl: string;
   summary: string;
+  summaryAr?: string;
   specs: Record<string, string>;
   featured: boolean;
   isActive: boolean;
@@ -37,8 +53,8 @@ export interface Product {
 
 export interface CartItem {
   productId: string;
-  sku: string;
   name: string;
+  nameAr?: string;
   brand: string;
   price: number;
   imageUrl: string;
@@ -57,14 +73,19 @@ export interface Order {
   id: string;
   orderNumber: string;
   customerName: string;
-  customerEmail: string;
-  shippingCity: string;
-  shippingAddress: string;
+  customerEmail?: string;
+  customerPhone: string;
+  shippingCity?: string;
+  shippingAddress?: string;
+  locationLat?: number;
+  locationLng?: number;
+  mapsUrl: string;
   status: OrderStatus;
   subtotal: number;
   shipping: number;
   total: number;
-  paymentMethod: "Card" | "Cash on delivery" | "Wallet";
+  paymentMethod: PaymentMethod;
+  cliqAlias?: string;
   items: OrderItem[];
   createdAt: string;
 }

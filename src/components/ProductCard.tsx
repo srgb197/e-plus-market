@@ -1,10 +1,11 @@
 "use client";
 
 import Link from "next/link";
-import { Plus, Star } from "lucide-react";
+import { Plus, ShoppingBag } from "lucide-react";
 import { CachedImage } from "./CachedImage";
 import { useStore } from "@/lib/store";
-import { formatMoney } from "@/lib/seed-data";
+import { formatMoney } from "@/lib/format";
+import { t } from "@/lib/i18n";
 import type { Product } from "@/lib/types";
 
 interface ProductCardProps {
@@ -13,82 +14,75 @@ interface ProductCardProps {
 }
 
 export function ProductCard({ product, priority = false }: ProductCardProps) {
-  const { addToCart, categoryById } = useStore();
+  const { addToCart, categoryById, locale } = useStore();
   const category = categoryById.get(product.categoryId);
   const outOfStock = product.stock <= 0;
-  const lowStock = product.stock > 0 && product.stock <= 8;
   const discountPct =
     product.compareAtPrice && product.compareAtPrice > product.price
       ? Math.round((1 - product.price / product.compareAtPrice) * 100)
       : 0;
 
+  const displayName = locale === "ar" && product.nameAr ? product.nameAr : product.name;
+  const displayCategory =
+    category && (locale === "ar" && category.nameAr ? category.nameAr : category.name);
+
   return (
-    <article className="group flex flex-col border border-line bg-surface transition-colors hover:border-navy">
+    <article className="card-interactive group flex flex-col overflow-hidden rounded-2xl border border-line bg-surface soft-shadow hover:border-navy">
       <Link href={`/product/${product.slug}`} className="relative block border-b border-line">
-        <CachedImage
-          src={product.imageUrl}
-          alt={product.name}
-          priority={priority}
-          aspectClass="aspect-square"
-        />
+        {product.imageUrl ? (
+          <CachedImage
+            src={product.imageUrl}
+            alt={displayName}
+            priority={priority}
+            aspectClass="aspect-square"
+          />
+        ) : (
+          <div className="flex aspect-square items-center justify-center bg-inset text-ink-muted">
+            <ShoppingBag size={32} strokeWidth={1.25} />
+          </div>
+        )}
         {discountPct > 0 && (
-          <span className="absolute left-2 top-2 rounded-[2px] bg-signal-red px-2 py-0.5 font-mono text-[11px] font-medium tabular-nums text-white">
+          <span className="absolute start-3 top-3 rounded-lg bg-signal-red px-2.5 py-1 font-mono text-xs font-semibold tabular-nums text-white shadow-sm">
             -{discountPct}%
           </span>
         )}
         {outOfStock && (
-          <span className="absolute right-2 top-2 rounded-[2px] bg-ink px-2 py-0.5 font-mono text-[11px] text-white">
-            Out of stock
+          <span className="absolute end-3 top-3 rounded-lg bg-ink px-2.5 py-1 text-xs font-semibold text-surface">
+            {t(locale, "outOfStock")}
           </span>
         )}
       </Link>
 
-      <div className="flex flex-1 flex-col p-4">
-        <div className="flex items-center justify-between gap-2 text-[11px] text-ink-muted">
-          <span className="truncate">{category?.name ?? product.categoryId}</span>
-          <span className="shrink-0 font-mono tabular-nums">{product.sku}</span>
-        </div>
+      <div className="flex flex-1 flex-col p-4 sm:p-5">
+        {displayCategory && (
+          <span className="text-xs font-medium text-ink-muted">{displayCategory}</span>
+        )}
 
         <Link
           href={`/product/${product.slug}`}
-          className="mt-1.5 line-clamp-2 min-h-[2.5rem] text-sm font-medium leading-5 text-ink transition-colors group-hover:text-navy"
+          className="mt-1 line-clamp-2 min-h-[2.6rem] text-sm font-semibold leading-snug text-ink transition-colors group-hover:text-navy sm:text-[15px]"
         >
-          {product.name}
+          {displayName}
         </Link>
-
-        <div className="mt-2 flex items-center gap-2 text-xs text-ink-secondary">
-          <span className="flex items-center gap-1 font-mono tabular-nums text-ink">
-            <Star size={12} strokeWidth={1.5} className="fill-navy text-navy" />
-            {product.rating.toFixed(1)}
-          </span>
-          <span className="text-ink-muted">·</span>
-          <span className="font-mono text-[11px] tabular-nums text-ink-muted">
-            {product.reviewCount} reviews
-          </span>
-        </div>
 
         <div className="mt-auto pt-4">
           <div className="flex items-baseline justify-between gap-2">
-            <div className="flex items-baseline gap-2">
-              <span className="font-mono text-base font-medium tabular-nums text-ink">
-                {formatMoney(product.price)}
+            <div className="flex flex-wrap items-baseline gap-2">
+              <span className="font-mono text-base font-semibold tabular-nums text-ink sm:text-lg">
+                {formatMoney(product.price, locale)}
               </span>
               {product.compareAtPrice && (
                 <span className="font-mono text-xs tabular-nums text-ink-muted line-through">
-                  {formatMoney(product.compareAtPrice)}
+                  {formatMoney(product.compareAtPrice, locale)}
                 </span>
               )}
             </div>
             <span
-              className={`font-mono text-[11px] tabular-nums ${
-                outOfStock
-                  ? "text-signal-red"
-                  : lowStock
-                  ? "text-[#92400E]"
-                  : "text-ink-muted"
+              className={`text-xs font-medium ${
+                outOfStock ? "text-signal-red" : "text-emerald-700 dark:text-emerald-400"
               }`}
             >
-              {outOfStock ? "0 left" : `${product.stock} in stock`}
+              {outOfStock ? t(locale, "outOfStock") : `${product.stock} ${t(locale, "inStock")}`}
             </span>
           </div>
 
@@ -96,14 +90,14 @@ export function ProductCard({ product, priority = false }: ProductCardProps) {
             type="button"
             disabled={outOfStock}
             onClick={() => addToCart(product, 1)}
-            className={`mt-3 flex h-9 w-full items-center justify-center gap-1.5 rounded-[4px] border text-xs font-medium transition-colors ${
+            className={`mt-3.5 flex h-11 w-full items-center justify-center gap-2 rounded-xl text-sm font-semibold transition-colors ${
               outOfStock
-                ? "cursor-not-allowed border-line bg-inset text-ink-muted"
-                : "border-navy bg-surface text-navy hover:bg-navy hover:text-white"
+                ? "cursor-not-allowed border border-line bg-inset text-ink-muted"
+                : "bg-[#071A4A] text-white hover:bg-[#0E2C73] dark:bg-navy dark:hover:bg-navy-hover"
             }`}
           >
-            <Plus size={14} strokeWidth={1.5} />
-            {outOfStock ? "Unavailable" : "Add to cart"}
+            <Plus size={16} strokeWidth={2} />
+            {outOfStock ? t(locale, "unavailable") : t(locale, "addToCart")}
           </button>
         </div>
       </div>
